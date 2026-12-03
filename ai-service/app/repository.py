@@ -29,6 +29,30 @@ class LeadRepository:
     def __init__(self, client: Client):
         self.client = client
 
+    def get_pending_lead_ids(self, agency_id: UUID) -> list[UUID]:
+        leads = (
+            self.client.table("leads")
+            .select("id")
+            .eq("agency_id", str(agency_id))
+            .execute()
+            .data
+            or []
+        )
+        results = (
+            self.client.table("lead_ai_results")
+            .select("lead_id")
+            .eq("agency_id", str(agency_id))
+            .execute()
+            .data
+            or []
+        )
+        processed_ids = {row["lead_id"] for row in results}
+        return [
+            UUID(row["id"])
+            for row in leads
+            if row["id"] not in processed_ids
+        ]
+
     def get_lead(self, agency_id: UUID, lead_id: UUID) -> LeadRecord:
         deployment = (
             self.client.table("deployment_settings")

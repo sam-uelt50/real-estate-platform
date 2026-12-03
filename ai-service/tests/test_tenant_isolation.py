@@ -2,10 +2,14 @@ from contextlib import contextmanager
 from uuid import UUID
 
 import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app.checkpointer import TenantCheckpointSaver
+from app.config import Settings
+from app.main import create_app
 from app.repository import LeadRepository, TenantResourceNotFound
-from app.schemas import ExtractedLeadFields, LeadQualification
+from app.schemas import ExtractedLeadFields, LeadQualification, ProcessingOutcome
 
 
 AGENCY_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -26,6 +30,7 @@ class FakeSupabaseQuery:
         self.filters = {}
         self.operation = "select"
         self.row = None
+        self.single = False
 
     def select(self, columns):
         return self
@@ -35,6 +40,7 @@ class FakeSupabaseQuery:
         return self
 
     def maybe_single(self):
+        self.single = True
         return self
 
     def upsert(self, row, on_conflict):
@@ -45,7 +51,22 @@ class FakeSupabaseQuery:
 
     def execute(self):
         if self.operation == "upsert":
-            return FakeResponse([self.row])
+            rows = self.client.rows.setdefault(self.table_name, [])
+            existing = next(
+                (
+                    row
+                    for row in rows
+                    if row.get("agency_id") == self.row["agency_id"]
+                    and row.get("lead_id") == self.row["lead_id"]
+                ),
+                None,
+            )
+            if existing is None:
+                rows.append(self.row)
+                existing = self.row
+            else:
+                existing.update(self.row)
+            return FakeResponse([existing])
         rows = self.client.rows.get(self.table_name, [])
         matches = [
             row
@@ -53,8 +74,10 @@ class FakeSupabaseQuery:
             if all(str(row.get(key)) == str(value) for key, value in self.filters.items())
         ]
         if self.table_name in {"leads", "deployment_settings", "properties"}:
-            assert "agency_id" in self.filters
-        return FakeResponse(matches[0] if matches else None)
+            if self.table_name != "leads" or self.single:
+                assert "agency_id" in self.filters
+        data = (matches[0] if matches else None) if self.single else matches
+        return FakeResponse(data)
 
 
 class FakeSupabase:
@@ -141,6 +164,63 @@ def test_saved_ai_result_is_a_draft_and_tenant_keyed():
     assert row["agency_id"] == AGENCY_A
     assert row["lead_id"] == LEAD_A
     assert row["reply_status"] == "draft"
+
+
+def test_pending_lead_lookup_is_tenant_scoped_and_excludes_saved_results():
+    client = FakeSupabase()
+    repository = LeadRepository(client)
+
+    assert repository.get_pending_lead_ids(UUID(AGENCY_A)) == [UUID(LEAD_A)]
+
+    client.rows["lead_ai_results"].append(
+        {"agency_id": AGENCY_A, "lead_id": LEAD_A}
+    )
+    assert repository.get_pending_lead_ids(UUID(AGENCY_A)) == []
+
+
+def test_repeated_webhooks_upsert_only_one_result_row():
+    client = FakeSupabase()
+    repository = LeadRepository(client)
+
+    def process(agency_id, lead_id):
+        repository.save_result(
+            agency_id=agency_id,
+            lead_id=lead_id,
+            extracted=ExtractedLeadFields(budget=100000),
+            qualification=LeadQualification(score=50, summary="Interested"),
+            draft_reply="Thank you for your inquiry.",
+            provider="ollama",
+            model="test-model",
+        )
+        return ProcessingOutcome(
+            agency_id=agency_id,
+            lead_id=lead_id,
+            result="draft_saved",
+        )
+
+    app = create_app(
+        Settings(webhook_shared_secret=SecretStr("s" * 40)),
+        processor=process,
+    )
+    webhook = {
+        "type": "INSERT",
+        "table": "leads",
+        "schema": "public",
+        "record": {"id": LEAD_A, "agency_id": AGENCY_A},
+    }
+    test_client = TestClient(app)
+
+    for _ in range(2):
+        response = test_client.post(
+            "/webhooks/supabase/leads",
+            json=webhook,
+            headers={"X-Webhook-Secret": "s" * 40},
+        )
+        assert response.status_code == 202
+
+    assert len(client.rows["lead_ai_results"]) == 1
+    assert client.rows["lead_ai_results"][0]["agency_id"] == AGENCY_A
+    assert client.rows["lead_ai_results"][0]["lead_id"] == LEAD_A
 
 
 class FakeCheckpointConnection:

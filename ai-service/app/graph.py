@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from typing import Any, TypedDict
 from uuid import UUID
 
@@ -58,6 +59,25 @@ def _property_payload(context: PropertyContext | None) -> dict[str, str] | None:
     return context.model_dump()
 
 
+def _repair_draft_placeholders(draft: str, agency_config: AgencyConfig) -> str:
+    signature = agency_config.reply_signature.strip() or agency_config.name.strip()
+    draft = re.sub(
+        r"\[Your Name\]",
+        lambda _: signature,
+        draft,
+        flags=re.IGNORECASE,
+    )
+    draft = re.sub(
+        r"\[Agency Name\]",
+        lambda _: agency_config.name.strip(),
+        draft,
+        flags=re.IGNORECASE,
+    )
+    if "[" in draft or "]" in draft:
+        raise ValueError("The reply draft contains an unresolved placeholder.")
+    return draft
+
+
 def build_lead_graph(
     *,
     settings: Settings,
@@ -98,13 +118,15 @@ def build_lead_graph(
     def draft_reply(state: LeadState) -> dict[str, str]:
         lead = state["lead"]
         draft_prompt = agency_config.draft_prompt
+        signature = (
+            agency_config.reply_signature.strip() or agency_config.name.strip()
+        )
+        draft_prompt += (
+            f" Use the agency name {agency_config.name!r} and sign with the exact "
+            f"signature {signature!r}. Do not include placeholders or square brackets."
+        )
         if agency_config.reply_language:
             draft_prompt += f" Write the reply in {agency_config.reply_language}."
-        if agency_config.reply_signature:
-            draft_prompt += (
-                f" Sign the draft with this exact signature: "
-                f"{agency_config.reply_signature}"
-            )
         draft = _structured_call(
             chat_model,
             ReplyDraft,
@@ -113,9 +135,13 @@ def build_lead_graph(
                 "customer_name": lead["name"],
                 "message": lead["message"],
                 "listing_context": state.get("property"),
+                "agency_name": agency_config.name,
+                "reply_signature": signature,
             },
         )
-        return {"draft_reply": draft.text}
+        return {
+            "draft_reply": _repair_draft_placeholders(draft.text, agency_config)
+        }
 
     def save_result(state: LeadState) -> dict[str, bool]:
         extracted = ExtractedLeadFields.model_validate(state["extracted"])

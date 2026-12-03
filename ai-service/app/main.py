@@ -1,29 +1,31 @@
 import hmac
 import json
+import logging
 import threading
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Callable
 from uuid import UUID
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import ValidationError, SecretStr
 from psycopg_pool import ConnectionPool
 
 from app.checkpointer import TenantCheckpointSaver
 from app.agency_config import AgencyConfig
 from app.config import Settings
-from app.llm import ProviderConfigurationError
 from app.repository import (
     LeadRepository,
-    TenantResourceNotFound,
     create_supabase_client,
 )
 from app.schemas import DatabaseWebhookEvent, ProcessingOutcome
 from app.graph import process_lead
-from app.telegram import TelegramDeliveryError, send_agent_alert
+from app.telegram import send_agent_alert
 
+
+logger = logging.getLogger(__name__)
 
 LeadProcessor = Callable[[UUID, UUID], ProcessingOutcome]
 
@@ -87,6 +89,21 @@ def _webhook_secret_matches(
     )
 
 
+def process_pending_leads(service: LeadService, agency_id: UUID) -> int:
+    processed = 0
+    for lead_id in service.repository.get_pending_lead_ids(agency_id):
+        try:
+            service.process(agency_id, lead_id)
+        except Exception as error:
+            logger.error(
+                "Catch-up lead processing failed (error_type=%s).",
+                type(error).__name__,
+            )
+        else:
+            processed += 1
+    return processed
+
+
 def create_app(
     settings: Settings | None = None,
     processor: LeadProcessor | None = None,
@@ -101,6 +118,18 @@ def create_app(
             if runtime is None:
                 runtime = LeadService(app_settings)
             return runtime
+
+    def process_safely(agency_id: UUID, lead_id: UUID) -> None:
+        try:
+            if processor is not None:
+                processor(agency_id, lead_id)
+            else:
+                get_runtime().process(agency_id, lead_id)
+        except Exception as error:
+            logger.error(
+                "Background lead processing failed (error_type=%s).",
+                type(error).__name__,
+            )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -117,8 +146,9 @@ def create_app(
     @application.post("/webhooks/supabase/leads")
     async def process_supabase_lead(
         request: Request,
+        background_tasks: BackgroundTasks,
         x_webhook_secret: str | None = Header(default=None),
-    ) -> dict[str, str]:
+    ) -> JSONResponse:
         if app_settings.webhook_shared_secret is None:
             raise HTTPException(
                 status_code=503,
@@ -140,24 +170,11 @@ def create_app(
 
         agency_id = event.record.agency_id
         lead_id = event.record.id
-        if processor is not None:
-            outcome = await run_in_threadpool(processor, agency_id, lead_id)
-        else:
-            service = await run_in_threadpool(get_runtime)
-            try:
-                outcome = await run_in_threadpool(service.process, agency_id, lead_id)
-            except TenantResourceNotFound as error:
-                raise HTTPException(status_code=404, detail=str(error)) from error
-            except ProviderConfigurationError as error:
-                raise HTTPException(status_code=503, detail=str(error)) from error
-            except TelegramDeliveryError as error:
-                raise HTTPException(status_code=502, detail=str(error)) from error
-
-        return {
-            "status": outcome.result,
-            "agency_id": str(outcome.agency_id),
-            "lead_id": str(outcome.lead_id),
-        }
+        background_tasks.add_task(process_safely, agency_id, lead_id)
+        return JSONResponse(
+            status_code=202,
+            content={"status": "accepted"},
+        )
 
     return application
 

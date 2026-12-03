@@ -60,9 +60,12 @@ def test_webhook_rejects_requests_when_service_secret_is_not_configured():
 
 
 def test_webhook_accepts_valid_secret_and_event():
+    processed = []
+
     app = create_app(
         Settings(webhook_shared_secret=SecretStr(SECRET)),
-        processor=lambda agency_id, lead_id: ProcessingOutcome(
+        processor=lambda agency_id, lead_id: processed.append((agency_id, lead_id))
+        or ProcessingOutcome(
             agency_id=agency_id, lead_id=lead_id, result="draft_saved"
         ),
     )
@@ -73,8 +76,33 @@ def test_webhook_accepts_valid_secret_and_event():
         headers={"X-Webhook-Secret": SECRET},
     )
 
-    assert response.status_code == 200
-    assert response.json()["status"] == "draft_saved"
+    assert response.status_code == 202
+    assert response.json() == {"status": "accepted"}
+    assert processed == [(AGENCY_ID, LEAD_ID)]
+
+
+def test_repeated_webhook_is_accepted_and_background_failure_is_logged(caplog):
+    def fail_processing(agency_id, lead_id):
+        raise RuntimeError("private lead row content")
+
+    app = create_app(
+        Settings(webhook_shared_secret=SecretStr(SECRET)),
+        processor=fail_processing,
+    )
+    client = TestClient(app)
+
+    responses = [
+        client.post(
+            "/webhooks/supabase/leads",
+            json=valid_event(),
+            headers={"X-Webhook-Secret": SECRET},
+        )
+        for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [202, 202]
+    assert "Background lead processing failed (error_type=RuntimeError)." in caplog.text
+    assert "private lead row content" not in caplog.text
 
 
 def test_health_route_returns_ok_without_database_configuration():

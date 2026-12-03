@@ -108,6 +108,93 @@ def test_injected_customer_instructions_remain_untrusted_data():
     )
 
 
+def test_draft_placeholders_are_repaired_from_agency_config():
+    model = FakeChatModel()
+    model.outputs[ReplyDraft] = ReplyDraft(
+        text="Regards, [Your Name] — [Agency Name]"
+    )
+    repository = FakeRepository()
+    config = AgencyConfig(name="Harbor Realty", reply_signature="Morgan Lee")
+    graph = build_lead_graph(
+        settings=Settings(llm_provider="ollama", llm_model="test-model"),
+        agency_config=config,
+        repository=repository,
+        checkpointer=InMemorySaver(),
+        model=model,
+    )
+
+    graph.invoke(
+        {
+            "agency_id": str(AGENCY_ID),
+            "lead_id": str(LEAD_ID),
+            "lead": {
+                "id": str(LEAD_ID),
+                "agency_id": str(AGENCY_ID),
+                "name": "Test Customer",
+                "message": "Looking for a home in Bayside",
+            },
+            "property": None,
+        },
+        config={
+            "configurable": {
+                "agency_id": str(AGENCY_ID),
+                "lead_id": str(LEAD_ID),
+                "thread_id": f"{AGENCY_ID}:{LEAD_ID}",
+                "checkpoint_ns": "",
+            }
+        },
+    )
+
+    draft_prompt, draft_data = model.calls[-1]
+    assert repository.saved[0]["draft_reply"] == "Regards, Morgan Lee — Harbor Realty"
+    assert "Harbor Realty" in draft_prompt.content
+    assert "Morgan Lee" in draft_prompt.content
+    assert "agency_name" in draft_data.content
+    assert "[Your Name]" not in draft_prompt.content
+
+
+def test_unknown_draft_placeholder_is_rejected_before_save():
+    model = FakeChatModel()
+    model.outputs[ReplyDraft] = ReplyDraft(text="Regards, [Contact Name]")
+    repository = FakeRepository()
+    graph = build_lead_graph(
+        settings=Settings(llm_provider="ollama", llm_model="test-model"),
+        agency_config=AgencyConfig(name="Harbor Realty"),
+        repository=repository,
+        checkpointer=InMemorySaver(),
+        model=model,
+    )
+
+    try:
+        graph.invoke(
+            {
+                "agency_id": str(AGENCY_ID),
+                "lead_id": str(LEAD_ID),
+                "lead": {
+                    "id": str(LEAD_ID),
+                    "agency_id": str(AGENCY_ID),
+                    "name": "Test Customer",
+                    "message": "Looking for a home in Bayside",
+                },
+                "property": None,
+            },
+            config={
+                "configurable": {
+                    "agency_id": str(AGENCY_ID),
+                    "lead_id": str(LEAD_ID),
+                    "thread_id": f"{AGENCY_ID}:{LEAD_ID}",
+                    "checkpoint_ns": "",
+                }
+            },
+        )
+    except ValueError as error:
+        assert "unresolved placeholder" in str(error)
+    else:
+        raise AssertionError("An unresolved draft placeholder was accepted.")
+
+    assert repository.saved == []
+
+
 def test_langgraph_runs_with_the_tenant_scoped_postgres_saver():
     pool = FakeCheckpointPool()
     model = FakeChatModel()
