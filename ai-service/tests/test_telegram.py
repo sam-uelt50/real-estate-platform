@@ -1,12 +1,17 @@
+import unicodedata
 from uuid import UUID
 
+from pydantic import SecretStr
+
 from app.agency_config import AgencyConfig
+from app.config import Settings
 from app.schemas import (
     ExtractedLeadFields,
     LeadQualification,
     LeadRecord,
+    PropertyContext,
 )
-from app.telegram import format_agent_alert
+from app.telegram import format_agent_alert, send_agent_alert
 
 
 def test_agent_alert_uses_only_structured_fields():
@@ -44,6 +49,72 @@ def test_agent_alert_uses_only_structured_fields():
     assert lead.message not in message
 
 
+def test_agent_alert_plain_text_sanitizes_fields_and_links_dashboard(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"ok": True}
+
+    def fake_post(url, *, json, timeout):
+        captured["url"] = url
+        captured["payload"] = json
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr("app.telegram.httpx.post", fake_post)
+    lead = LeadRecord.model_construct(
+        id=UUID("11111111-1111-4111-8111-111111111111"),
+        agency_id=UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        property_id=UUID("22222222-2222-4222-8222-222222222222"),
+        name="<b>*[Lead]_</b>\x00\n" + "N" * 500,
+        email="customer@example.test",
+        phone="+15550100000",
+        message="Not included in alert",
+    )
+    extracted = ExtractedLeadFields.model_construct(
+        budget=None,
+        area="North\n\x00" + "A" * 500,
+        location=None,
+    )
+
+    send_agent_alert(
+        settings=Settings(
+            telegram_bot_token=SecretStr("t" * 40),
+            telegram_chat_id="test-chat",
+            public_app_url="https://app.example/",
+        ),
+        agency_config=AgencyConfig(public_url="https://public.example"),
+        lead=lead,
+        extracted=extracted,
+        qualification=LeadQualification(score=50, summary="Private summary"),
+        property_context=PropertyContext.model_construct(
+            slug="public-property",
+            title="Public property",
+            location="Bayside",
+        ),
+    )
+
+    payload = captured["payload"]
+    message = payload["text"]
+    lines = dict(line.split(": ", maxsplit=1) for line in message.splitlines())
+    assert set(payload) == {"chat_id", "text"}
+    assert payload["chat_id"] == "test-chat"
+    assert lines["Link"] == "https://app.example/dashboard#leads"
+    assert len(lines["New lead"]) == 100
+    assert lines["New lead"].startswith("<b>*[Lead]_</b>")
+    assert len(lines["Area"]) == 120
+    assert all(
+        unicodedata.category(char) != "Cc"
+        for char in lines["New lead"] + lines["Area"]
+    )
+    assert "Private summary" not in message
+    assert "public-property" not in message
+
+
 def test_service_env_template_contains_only_blank_secret_placeholders():
     from pathlib import Path
 
@@ -75,6 +146,7 @@ def test_service_env_template_contains_only_blank_secret_placeholders():
         "LLM_MAX_TOKENS",
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_CHAT_ID",
+        "PUBLIC_APP_URL",
         "AGENCY_NAME",
         "AGENCY_PUBLIC_URL",
         "AGENCY_LOCALE",

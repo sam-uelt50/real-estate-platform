@@ -128,7 +128,7 @@ export function LeadManagement({
   }
 
   return (
-    <section className="mt-16 border-t border-white/10 pt-12">
+    <section id="leads" className="mt-16 border-t border-white/10 pt-12">
       <div className="mb-6">
         <p className="text-[10px] uppercase tracking-[0.18em] text-[var(--agency-color-accent)]">Enquiries · Agency only</p>
         <h2 className="mt-3 font-serif-display text-3xl">Lead management.</h2>

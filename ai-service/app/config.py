@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     supabase_service_role_key: SecretStr | None = None
     supabase_db_url: SecretStr | None = None
     webhook_shared_secret: SecretStr | None = None
+    public_app_url: str | None = None
 
     llm_provider: Literal["ollama", "gemini", "openai"] = "ollama"
     llm_model: str = "llama3.1"

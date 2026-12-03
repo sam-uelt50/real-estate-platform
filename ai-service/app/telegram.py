@@ -1,7 +1,8 @@
+import unicodedata
+
 import httpx
 
 from app.config import Settings
-from app.repository import property_url
 from app.schemas import ExtractedLeadFields, LeadQualification, LeadRecord, PropertyContext
 from app.agency_config import AgencyConfig
 
@@ -11,7 +12,19 @@ class TelegramDeliveryError(Exception):
 
 
 def _single_line(value: str, max_length: int) -> str:
-    return " ".join(value.split())[:max_length]
+    normalized = []
+    for char in value:
+        if unicodedata.category(char) == "Cc":
+            if char.isspace():
+                normalized.append(" ")
+            continue
+        normalized.append(char)
+    return " ".join("".join(normalized).split())[:max_length]
+
+
+def _dashboard_leads_url(settings: Settings, agency_config: AgencyConfig) -> str:
+    base_url = settings.public_app_url or agency_config.public_url
+    return f"{base_url.rstrip('/')}/dashboard#leads"
 
 
 def format_agent_alert(
@@ -55,7 +68,7 @@ def send_agent_alert(
         lead,
         extracted,
         qualification,
-        property_url(agency_config.public_url, property_context),
+        _dashboard_leads_url(settings, agency_config),
     )
     token = settings.telegram_bot_token.get_secret_value()
     try:
