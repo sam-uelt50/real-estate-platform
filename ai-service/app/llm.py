@@ -1,3 +1,5 @@
+import logging
+
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
@@ -26,6 +28,9 @@ def build_chat_model(settings: Settings) -> BaseChatModel:
             or not settings.gemini_api_key.get_secret_value()
         ):
             raise ProviderConfigurationError("GEMINI_API_KEY is required for Gemini.")
+        logging.getLogger("langchain_google_genai.chat_models").setLevel(
+            logging.CRITICAL + 1
+        )
         return ChatGoogleGenerativeAI(
             model=settings.llm_model,
             google_api_key=settings.gemini_api_key.get_secret_value(),

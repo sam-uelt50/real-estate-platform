@@ -1,6 +1,6 @@
 # Lead AI service
 
-The service receives Supabase database webhook events for new leads, verifies the configured shared secret, reloads the lead using both its ID and `agency_id`, and saves a qualification result and reply draft. It does not send customer-facing messages. Telegram messages are agent-only and are assembled from validated structured fields.
+The service receives Supabase database webhook events for new leads, verifies the configured shared secret, reloads the lead using both its ID and `agency_id`, and saves a qualification result and reply draft. It does not send customer-facing messages. Telegram messages are agent-only and include sanitized lead contact details, the customer-written message, any property and viewing request details, and the existing qualification fields; AI summaries and draft replies are not included.
 
 ## Setup
 

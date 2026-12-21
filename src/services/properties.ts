@@ -1,10 +1,40 @@
 import { getSupabaseClient } from '../lib/supabase/client'
 import type { Database } from '../types/database'
 import { agencyConfig } from '../config/agency.config'
+import { demoProperties } from '../data/demoProperties'
+import { isDemoMode } from './demoMode'
 
 export type PropertyType = 'Apartment' | 'House' | 'Villa' | 'Penthouse'
 export type TransactionType = 'Sale' | 'Rent'
 export type Availability = 'Available' | 'Coming soon' | 'Under offer' | 'Rented'
+export type PropertyLoadErrorCategory = 'network' | 'permission' | 'schema' | 'service'
+
+export class PropertyLoadError extends Error {
+  readonly category: PropertyLoadErrorCategory
+
+  constructor(category: PropertyLoadErrorCategory) {
+    super('Property listings could not be loaded.')
+    this.name = 'PropertyLoadError'
+    this.category = category
+  }
+}
+
+export interface PropertyPhotoCredit {
+  photographer: string
+  license: string
+}
+
+export interface PropertyImage {
+  src: string
+  alt: string
+  srcSet?: string
+  sizes?: string
+  width?: number
+  height?: number
+  objectPosition?: string
+  placeholderColor?: string
+  credit?: PropertyPhotoCredit
+}
 
 export interface Property {
   id: string
@@ -23,7 +53,7 @@ export interface Property {
   description: string
   features: string[]
   amenities: string[]
-  images: { src: string; alt: string }[]
+  images: PropertyImage[]
   agent: {
     name: string
     role: string
@@ -78,214 +108,28 @@ export interface ViewingRequestInput {
   time: 'Morning' | 'Afternoon' | 'Evening'
 }
 
-const demoAgent = {
-  name: agencyConfig.contact.name,
-  role: agencyConfig.contact.role,
-  email: agencyConfig.contact.email,
-  phone: agencyConfig.contact.phone,
-  whatsappNumber: agencyConfig.contact.whatsappNumber,
-}
-
-export const demoProperties: Property[] = [
-  {
-    id: 'glass-pavilion',
-    isDemo: true,
-    slug: 'glass-pavilion',
-    name: 'The Glass Pavilion',
-    location: 'Bayside',
-    neighborhood: 'Harbor District',
-    type: 'Villa',
-    transactionType: 'Sale',
-    availability: 'Available',
-    price: 1850000,
-    bedrooms: 4,
-    bathrooms: 3,
-    areaSqFt: 3280,
-    description: 'A light-filled demo residence with broad glazing, layered living spaces, and a quiet connection to its coastal setting.',
-    features: ['Floor-to-ceiling glazing', 'Private garden', 'Open-plan kitchen', 'Covered terrace'],
-    amenities: ['Sea views', 'Off-street parking', 'Energy-efficient heating'],
-    images: [
-      { src: 'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1800&q=85', alt: 'Glass pavilion exterior in a landscaped setting' },
-      { src: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1800&q=85', alt: 'Warm, open-plan living room with garden views' },
-      { src: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1800&q=85', alt: 'Modern architectural exterior at dusk' },
-    ],
-    agent: demoAgent,
-  },
-  {
-    id: 'casa-dellora',
-    isDemo: true,
-    slug: 'casa-dellora',
-    name: 'Casa dell’Ora',
-    location: 'Old Town',
-    neighborhood: 'Old Town',
-    type: 'Apartment',
-    transactionType: 'Sale',
-    availability: 'Under offer',
-    price: 925000,
-    bedrooms: 2,
-    bathrooms: 2,
-    areaSqFt: 1460,
-    description: 'A considered demo apartment pairing original proportions with a calm contemporary interior near the historic quarter.',
-    features: ['Restored timber floors', 'Tall sash windows', 'Separate dining room'],
-    amenities: ['Lift access', 'Residents’ courtyard', 'Walkable town centre'],
-    images: [
-      { src: 'https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=1800&q=85', alt: 'Elegant apartment living space with natural light' },
-      { src: 'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1800&q=85', alt: 'Contemporary home exterior among mature trees' },
-      { src: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1800&q=85', alt: 'Refined living area in a demo residence' },
-    ],
-    agent: demoAgent,
-  },
-  {
-    id: 'cedar-house',
-    isDemo: true,
-    slug: 'cedar-house',
-    name: 'Cedar House',
-    location: 'North Hills',
-    neighborhood: 'North Hills',
-    type: 'House',
-    transactionType: 'Sale',
-    availability: 'Coming soon',
-    price: 1420000,
-    bedrooms: 3,
-    bathrooms: 2,
-    areaSqFt: 2510,
-    description: 'A low-profile demo home set among mature trees, with generous communal spaces and a sheltered outdoor room.',
-    features: ['Cedar-clad exterior', 'Wood-burning fireplace', 'Garden studio'],
-    amenities: ['Private driveway', 'Established garden', 'Storage room'],
-    images: [
-      { src: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1800&q=85', alt: 'Contemporary cedar-toned house framed by greenery' },
-      { src: 'https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=1800&q=85', alt: 'Quiet interior with warm natural materials' },
-      { src: 'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1800&q=85', alt: 'Architectural residence surrounded by trees' },
-    ],
-    agent: demoAgent,
-  },
-  {
-    id: 'skyline-residence',
-    isDemo: true,
-    slug: 'skyline-residence',
-    name: 'Skyline Residence',
-    location: 'Bayside',
-    neighborhood: 'Harbor District',
-    type: 'Penthouse',
-    transactionType: 'Rent',
-    availability: 'Available',
-    price: 7200,
-    bedrooms: 3,
-    bathrooms: 2,
-    areaSqFt: 1980,
-    description: 'An illustrative penthouse with an expansive terrace, open city views, and a flexible layout for modern living.',
-    features: ['Private roof terrace', 'Panoramic windows', 'Integrated appliances'],
-    amenities: ['Concierge desk', 'Secure parking', 'Fitness room'],
-    images: [
-      { src: 'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1800&q=85', alt: 'Modern penthouse with expansive windows' },
-      { src: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1800&q=85', alt: 'Bright open-plan penthouse interior' },
-      { src: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1800&q=85', alt: 'Contemporary city residence exterior' },
-    ],
-    agent: demoAgent,
-  },
-  {
-    id: 'willow-cottage',
-    isDemo: true,
-    slug: 'willow-cottage',
-    name: 'Willow Cottage',
-    location: 'North Hills',
-    neighborhood: 'North Hills',
-    type: 'House',
-    transactionType: 'Rent',
-    availability: 'Rented',
-    price: 3850,
-    bedrooms: 2,
-    bathrooms: 1,
-    areaSqFt: 1320,
-    description: 'A characterful demo cottage with a private garden and a thoughtful blend of original details and modern comfort.',
-    features: ['Private garden', 'Original stone fireplace', 'Garden-facing kitchen'],
-    amenities: ['On-street parking', 'Bike storage', 'Nearby green space'],
-    images: [
-      { src: 'https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=1800&q=85', alt: 'Cottage living room with natural textures' },
-      { src: 'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1800&q=85', alt: 'Welcoming home with a landscaped garden' },
-      { src: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1800&q=85', alt: 'Comfortable cottage interior with soft light' },
-    ],
-    agent: demoAgent,
-  },
-  {
-    id: 'atelier-loft',
-    isDemo: true,
-    slug: 'atelier-loft',
-    name: 'The Atelier Loft',
-    location: 'Old Town',
-    neighborhood: 'Old Town',
-    type: 'Apartment',
-    transactionType: 'Rent',
-    availability: 'Available',
-    price: 4600,
-    bedrooms: 1,
-    bathrooms: 1,
-    areaSqFt: 980,
-    description: 'A bright loft-style demo home with generous ceiling height and an adaptable space for living and working.',
-    features: ['Double-height living area', 'Exposed beams', 'Dedicated work nook'],
-    amenities: ['Secure entry', 'Lift access', 'Shared roof garden'],
-    images: [
-      { src: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1800&q=85', alt: 'Loft living area with warm finishes' },
-      { src: 'https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=1800&q=85', alt: 'Well-lit contemporary apartment interior' },
-      { src: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1800&q=85', alt: 'Modern residence seen from the garden' },
-    ],
-    agent: demoAgent,
-  },
-  {
-    id: 'mariner-villa',
-    isDemo: true,
-    slug: 'mariner-villa',
-    name: 'Mariner Villa',
-    location: 'Bayside',
-    neighborhood: 'Harbor District',
-    type: 'Villa',
-    transactionType: 'Sale',
-    availability: 'Available',
-    price: 2350000,
-    bedrooms: 5,
-    bathrooms: 4,
-    areaSqFt: 3860,
-    description: 'A spacious demo villa designed around its sheltered courtyard, with flexible guest accommodation and generous entertaining areas.',
-    features: ['Courtyard pool', 'Guest suite', 'Outdoor dining area'],
-    amenities: ['Gated entry', 'Double garage', 'Coastal path nearby'],
-    images: [
-      { src: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1800&q=85', alt: 'Contemporary villa with private outdoor space' },
-      { src: 'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1800&q=85', alt: 'Spacious architectural home beside greenery' },
-      { src: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1800&q=85', alt: 'Warm living room in an illustrative villa' },
-    ],
-    agent: demoAgent,
-  },
-  {
-    id: 'garden-flat',
-    isDemo: true,
-    slug: 'garden-flat',
-    name: 'Garden Court Flat',
-    location: 'Old Town',
-    neighborhood: 'Old Town',
-    type: 'Apartment',
-    transactionType: 'Sale',
-    availability: 'Available',
-    price: 675000,
-    bedrooms: 2,
-    bathrooms: 1,
-    areaSqFt: 1160,
-    description: 'A ground-floor demo apartment opening to a shared garden, with an efficient plan and a calm residential outlook.',
-    features: ['Garden access', 'Separate utility room', 'Recently refreshed interior'],
-    amenities: ['Secure entry', 'Cycle storage', 'Local shops nearby'],
-    images: [
-      { src: 'https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=1800&q=85', alt: 'Light-filled apartment with garden access' },
-      { src: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1800&q=85', alt: 'Quiet, modern apartment living space' },
-      { src: 'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1800&q=85', alt: 'Apartment exterior among trees' },
-    ],
-    agent: demoAgent,
-  },
-]
-
 type PropertyWithImages = Database['public']['Tables']['properties']['Row'] & {
   property_images: Database['public']['Tables']['property_images']['Row'][]
 }
 
 const propertySelect = '*, property_images(*)'
+
+export function getPropertyLoadErrorCategory(error: unknown): PropertyLoadErrorCategory {
+  if (error instanceof PropertyLoadError) return error.category
+  if (error instanceof TypeError) return 'network'
+  if (typeof error !== 'object' || error === null) return 'service'
+
+  const fields = error as { code?: unknown; status?: unknown; name?: unknown; message?: unknown }
+  const code = typeof fields.code === 'string' ? fields.code : ''
+  const status = typeof fields.status === 'number' ? fields.status : undefined
+  const name = typeof fields.name === 'string' ? fields.name : ''
+  const message = typeof fields.message === 'string' ? fields.message : ''
+
+  if (status === 401 || status === 403 || code === '42501' || code === 'PGRST301') return 'permission'
+  if (['42P01', '42703', 'PGRST200', 'PGRST201', 'PGRST204', 'PGRST205', 'PGRST206'].includes(code)) return 'schema'
+  if (status === 0 || name === 'FetchError' || /failed to fetch|network error|fetch failed/i.test(message)) return 'network'
+  return 'service'
+}
 
 function mapDatabaseProperty(row: PropertyWithImages): Property {
   return {
@@ -319,6 +163,14 @@ function mapDatabaseProperty(row: PropertyWithImages): Property {
 }
 
 export async function getAgencyProperties(agencyId: string): Promise<DashboardProperty[]> {
+  if (isDemoMode()) {
+    return demoProperties.map((property) => ({
+      ...property,
+      isPublished: true,
+      updatedAt: '2026-12-01T12:00:00.000Z',
+    }))
+  }
+
   const client = getSupabaseClient()
   if (!client) throw new Error('Supabase must be configured to access the agency dashboard.')
 
@@ -337,8 +189,10 @@ export async function getAgencyProperties(agencyId: string): Promise<DashboardPr
 }
 
 export async function submitViewingRequest(input: ViewingRequestInput): Promise<'demo' | 'stored'> {
+  if (isDemoMode()) return 'demo'
+
   const client = getSupabaseClient()
-  if (!client) return 'demo'
+  if (!client) throw new Error('Supabase must be configured to submit a viewing request.')
 
   const { data, error } = await client.rpc('submit_public_lead', {
     p_property_id: input.propertyId,
@@ -456,22 +310,31 @@ export async function addLeadNote(agencyId: string, leadId: string, body: string
 }
 
 export async function getProperties(): Promise<Property[]> {
+  if (isDemoMode()) return demoProperties
+
   const client = getSupabaseClient()
-  if (!client) return demoProperties
+  if (!client) throw new PropertyLoadError('service')
 
-  const { data, error } = await client
-    .from('properties')
-    .select(propertySelect)
-    .eq('is_published', true)
-    .order('created_at', { ascending: false })
+  try {
+    const { data, error } = await client
+      .from('properties')
+      .select(propertySelect)
+      .eq('is_published', true)
+      .order('created_at', { ascending: false })
 
-  if (error) throw new Error(`Could not load properties: ${error.message}`)
-  return data.map(mapDatabaseProperty)
+    if (error) throw new PropertyLoadError(getPropertyLoadErrorCategory(error))
+    return data.map(mapDatabaseProperty)
+  } catch (error) {
+    if (error instanceof PropertyLoadError) throw error
+    throw new PropertyLoadError(getPropertyLoadErrorCategory(error))
+  }
 }
 
 export async function getPropertyBySlug(slug: string): Promise<Property | undefined> {
+  if (isDemoMode()) return demoProperties.find((property) => property.slug === slug)
+
   const client = getSupabaseClient()
-  if (!client) return demoProperties.find((property) => property.slug === slug)
+  if (!client) throw new Error('Supabase must be configured to access properties.')
 
   const { data, error } = await client
     .from('properties')
@@ -485,12 +348,14 @@ export async function getPropertyBySlug(slug: string): Promise<Property | undefi
 }
 
 export async function getRelatedProperties(property: Property, limit = 3): Promise<Property[]> {
-  const client = getSupabaseClient()
-  if (!client) {
+  if (isDemoMode()) {
     return demoProperties
       .filter((candidate) => candidate.id !== property.id && candidate.type === property.type)
       .slice(0, limit)
   }
+
+  const client = getSupabaseClient()
+  if (!client) throw new Error('Supabase must be configured to access related properties.')
 
   const { data, error } = await client
     .from('properties')
@@ -508,10 +373,24 @@ export async function getRelatedProperties(property: Property, limit = 3): Promi
 
 export function formatPropertyPrice(property: Property): string {
   const formatted = new Intl.NumberFormat(agencyConfig.locale, {
-    style: 'currency',
-    currency: agencyConfig.currency,
     maximumFractionDigits: 0,
   }).format(property.price)
 
-  return property.transactionType === 'Rent' ? `${formatted} / month` : formatted
+  const price = `${agencyConfig.currency} ${formatted}`
+  return property.transactionType === 'Rent' ? `${price} / month` : price
+}
+
+export function formatPropertyArea(areaSqFt: number): string {
+  const areaSquareMetres = Math.round(areaSqFt / 10.7639)
+  return `${new Intl.NumberFormat(agencyConfig.locale, { maximumFractionDigits: 0 }).format(areaSquareMetres)} m2`
+}
+
+export function getOptimizedPropertyImageSrc(src: string, width: number): string {
+  const objectPath = '/storage/v1/object/public/'
+  const pathIndex = src.indexOf(objectPath)
+  if (pathIndex < 0) return src
+
+  const transformed = `${src.slice(0, pathIndex)}/storage/v1/render/image/public/${src.slice(pathIndex + objectPath.length)}`
+  const separator = transformed.includes('?') ? '&' : '?'
+  return `${transformed}${separator}width=${width}&quality=75&format=webp`
 }

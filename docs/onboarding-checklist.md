@@ -66,7 +66,7 @@ Only the Supabase URL and public anon/publishable key may be exposed to the brow
 
 - [ ] In Supabase, create a Database Webhook for `public.leads`, event `INSERT`, targeting the deployed service URL plus `/webhooks/supabase/leads`.
 - [ ] Add request header `X-Webhook-Secret` with the same secret configured as `WEBHOOK_SHARED_SECRET`. Do not put that value in frontend configuration. The service rejects missing, mismatched, or too-short shared secrets.
-- [ ] Create a Telegram bot and private destination for agency staff. Store the bot token and chat ID only in the service's secret manager. The current service sends agent-only alerts assembled from structured lead fields; it does not forward the customer's free-form message or AI draft.
+- [ ] Create a Telegram bot and private destination for agency staff. Store the bot token and chat ID only in the service's secret manager. The service sends agent-only alerts containing sanitized contact details, the customer's free-form message, and available property/viewing details; AI summaries and draft replies are not included.
 - [ ] Confirm the service can connect to the agency's Postgres database and write its tenant-scoped `ai_graph_checkpoints`, `ai_graph_checkpoint_writes`, and `lead_ai_results` tables.
 
 ## 5. Gmail and customer-facing messaging

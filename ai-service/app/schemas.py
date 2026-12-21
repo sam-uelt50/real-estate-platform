@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
@@ -32,6 +33,11 @@ class PropertyContext(BaseModel):
     slug: str
     title: str
     location: str
+
+
+class ViewingRequestRecord(BaseModel):
+    requested_for: date
+    preferred_time: str
 
 
 class ExtractedLeadFields(BaseModel):

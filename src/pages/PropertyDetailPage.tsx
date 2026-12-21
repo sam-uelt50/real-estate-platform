@@ -3,34 +3,60 @@ import { z } from 'zod'
 import { Link, useParams } from 'react-router-dom'
 import { Navbar } from '../components/Navbar'
 import { PropertyCard } from '../components/PropertyCard'
+import { PropertyPhoto } from '../components/PropertyPhoto'
 import { usePageMetadata } from '../hooks/usePageMetadata'
 import { agencyConfig } from '../config/agency.config'
 import {
+  formatPropertyArea,
   formatPropertyPrice,
   getPropertyBySlug,
   getRelatedProperties,
   submitViewingRequest,
   type Property,
 } from '../services/properties'
+import { isDemoMode } from '../services/demoMode'
 
 const viewingRequestSchema = z.object({
   name: z.string().trim().min(2, 'Enter your name.').max(100, 'Name must be 100 characters or fewer.'),
   email: z.string().trim().email('Enter a valid email address.').max(254, 'Email must be 254 characters or fewer.'),
-  phone: z.string().trim().regex(/^[+()\d\s-]{7,24}$/, 'Enter a valid phone number.').refine(
-    (value) => (value.match(/\d/g)?.length ?? 0) >= 7,
-    'Phone number must contain at least 7 digits.',
-  ),
-  date: z.string().min(1, 'Choose a viewing date.').refine((value) => {
-    const selected = new Date(`${value}T00:00:00`)
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-    return !Number.isNaN(selected.getTime()) && selected >= today
-  }, 'Choose today or a future date.'),
+  phone: z.string().trim().transform((value, context) => {
+    const digits = value.replace(/\D/g, '')
+    const normalized = digits.startsWith('2519') && digits.length === 12
+      ? `+${digits}`
+      : digits.startsWith('09') && digits.length === 10
+        ? `+2519${digits.slice(2)}`
+        : ''
+    if (!normalized) {
+      context.addIssue({ code: 'custom', message: 'Enter +2519XXXXXXXX or local 09XXXXXXXX format.' })
+      return z.NEVER
+    }
+    return normalized
+  }),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a valid date.').refine((value) => {
+    const selected = new Date(`${value}T00:00:00.000Z`)
+    return !Number.isNaN(selected.getTime())
+      && selected.toISOString().slice(0, 10) === value
+      && value >= getAgencyToday()
+  }, 'Choose today or a future date in Addis Ababa.'),
   time: z.enum(['Morning', 'Afternoon', 'Evening']),
   message: z.string().trim().max(500, 'Message must be 500 characters or fewer.'),
 })
 
 type ViewingField = keyof z.infer<typeof viewingRequestSchema>
+
+function getAgencyToday() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: agencyConfig.timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date())
+  const year = parts.find((part) => part.type === 'year')?.value
+  const month = parts.find((part) => part.type === 'month')?.value
+  const day = parts.find((part) => part.type === 'day')?.value
+  if (!year || !month || !day) throw new Error('Could not determine today in the agency time zone.')
+  return `${year}-${month}-${day}`
+}
 
 export function PropertyDetailPage() {
   const { slug = '' } = useParams()
@@ -51,6 +77,10 @@ export function PropertyDetailPage() {
   const relatedProperties = property ? loadResult?.relatedProperties ?? [] : []
   const activeImageIndex = property?.images[selectedImage] ? selectedImage : 0
   const activeImage = property?.images[activeImageIndex]
+  const activeImageCredit = activeImage?.credit
+  const hasActiveImageCredit = Boolean(
+    activeImageCredit?.photographer.trim() && activeImageCredit.license.trim(),
+  )
   usePageMetadata(
     property ? `${property.name} | ${property.isDemo ? 'Demo property | ' : ''}${agencyConfig.brand.name}` : `Property | ${agencyConfig.brand.name}`,
     property ? `${property.name}, ${property.isDemo ? 'a demo ' : 'a '}${property.type.toLowerCase()} in ${property.location}. View details, amenities, and viewing options.` : `View property details from ${agencyConfig.brand.name}.`,
@@ -126,7 +156,7 @@ export function PropertyDetailPage() {
         <Navbar />
         <main className="mx-auto max-w-[1440px] px-5 pb-24 pt-36 sm:px-8">
           <div role="status" className="grid gap-8 lg:grid-cols-[1.4fr_0.6fr]">
-            <div className="aspect-[4/3] animate-pulse bg-white/5" />
+            <div className="aspect-[3/2] animate-pulse bg-white/5" />
             <div className="animate-pulse bg-white/5" />
           </div>
         </main>
@@ -167,38 +197,62 @@ export function PropertyDetailPage() {
   return (
     <div className="min-h-screen bg-[var(--agency-color-ink)] text-[var(--agency-color-text)]">
       <Navbar />
-      <main className="px-5 pb-24 pt-32 sm:px-8 lg:px-12 lg:pt-40">
+      <main className="property-detail-page relative isolate overflow-hidden px-5 pb-24 pt-32 sm:px-8 lg:px-12 lg:pt-40">
         <div className="mx-auto max-w-[1440px]">
           <Link to="/properties" className="mb-8 inline-flex text-[10px] uppercase tracking-[0.18em] text-[var(--agency-color-accent-light)] hover:text-white">← All properties</Link>
 
           <div className="grid gap-10 lg:grid-cols-[1.35fr_0.65fr] lg:gap-16">
             <section aria-label={`${property.name} image gallery`}>
-              <div className="relative aspect-[4/3] overflow-hidden bg-white/5">
-                {activeImage ? (
-                  <img src={activeImage.src} alt={activeImage.alt} className="h-full w-full object-cover" />
-                ) : (
-                  <div className="grid h-full place-items-center text-[10px] uppercase tracking-[0.18em] text-white/45">Images forthcoming</div>
-                )}
-                {property.isDemo && <span className="absolute left-5 top-5 bg-[var(--agency-color-ink)]/85 px-3 py-2 text-[9px] uppercase tracking-[0.2em] text-[var(--agency-color-accent-light)]">Demo imagery</span>}
-                {property.images.length > 1 && (
+              <div className="property-gallery__stage relative aspect-[3/2] overflow-hidden bg-white/5">
+                <PropertyPhoto
+                  image={activeImage}
+                  propertyName={property.name}
+                  propertySlug={property.slug}
+                  propertyType={property.type}
+                  neighborhood={property.neighborhood}
+                  location={property.location}
+                  imageWidth={1400}
+                  sizes="(min-width: 1024px) 65vw, 100vw"
+                  className="h-full w-full object-cover transition duration-700"
+                  fallbackClassName="property-photo-placeholder"
+                  isDemo={property.isDemo}
+                />
+                {!property.isDemo && property.images.length > 1 && (
                   <div className="absolute inset-x-4 top-1/2 flex -translate-y-1/2 justify-between">
                     <button type="button" aria-label="Previous image" onClick={() => setSelectedImage((index) => (index - 1 + property.images.length) % property.images.length)} className="grid size-11 place-items-center rounded-full bg-[var(--agency-color-ink)]/75 text-xl hover:bg-[var(--agency-color-accent)] hover:text-[var(--agency-color-ink)]">‹</button>
                     <button type="button" aria-label="Next image" onClick={() => setSelectedImage((index) => (index + 1) % property.images.length)} className="grid size-11 place-items-center rounded-full bg-[var(--agency-color-ink)]/75 text-xl hover:bg-[var(--agency-color-accent)] hover:text-[var(--agency-color-ink)]">›</button>
                   </div>
                 )}
               </div>
-              {property.images.length > 0 && (
+              {property.images.length > 1 && (
                 <div className="mt-3 grid grid-cols-3 gap-3">
                   {property.images.map((image, index) => (
-                    <button type="button" key={image.src} onClick={() => setSelectedImage(index)} aria-label={`Show image ${index + 1}`} aria-pressed={activeImageIndex === index} className={`aspect-[4/3] overflow-hidden border-2 ${activeImageIndex === index ? 'border-[var(--agency-color-accent)]' : 'border-transparent'}`}>
-                      <img src={image.src} alt="" loading="lazy" className="h-full w-full object-cover" />
+                    <button type="button" key={image.src} onClick={() => setSelectedImage(index)} aria-label={`Show image ${index + 1}`} aria-pressed={activeImageIndex === index} className={`relative aspect-[3/2] overflow-hidden border-2 ${activeImageIndex === index ? 'border-[var(--agency-color-accent)]' : 'border-transparent'}`}>
+                      <PropertyPhoto
+                        image={image}
+                        propertyName={property.name}
+                        propertySlug={property.slug}
+                        propertyType={property.type}
+                        neighborhood={property.neighborhood}
+                        location={property.location}
+                        imageWidth={480}
+                        sizes="(min-width: 1024px) 15vw, 30vw"
+                        className="h-full w-full object-cover"
+                        fallbackClassName="property-photo-placeholder"
+                        isDemo={property.isDemo}
+                      />
                     </button>
                   ))}
                 </div>
               )}
+              {property.isDemo && activeImageCredit && hasActiveImageCredit && (
+                <p className="mt-3 text-xs text-white/55">
+                  Photo by {activeImageCredit.photographer} · {activeImageCredit.license}
+                </p>
+              )}
             </section>
 
-            <section>
+            <section className="property-detail__summary">
               <div className="flex flex-wrap gap-2">
                 {property.isDemo && <span className="border border-[var(--agency-color-accent)]/55 px-3 py-2 text-[9px] uppercase tracking-[0.17em] text-[var(--agency-color-accent-light)]">Demo listing</span>}
                 <span className="border border-white/15 px-3 py-2 text-[9px] uppercase tracking-[0.14em] text-white/70">{property.availability}</span>
@@ -208,10 +262,10 @@ export function PropertyDetailPage() {
               <p className="mt-4 text-sm uppercase tracking-[0.15em] text-white/55">{property.neighborhood}, {property.location}</p>
               <p className="mt-7 font-serif-display text-3xl text-[var(--agency-color-accent-light)]">{formatPropertyPrice(property)}</p>
 
-              <dl className="mt-8 grid grid-cols-3 border-y border-white/12 py-5">
+              <dl className="property-detail__facts mt-8 grid grid-cols-3 border-y border-white/12 py-5">
                 <div><dt className="text-[9px] uppercase tracking-[0.16em] text-white/45">Bedrooms</dt><dd className="mt-2 text-lg">{property.bedrooms}</dd></div>
                 <div><dt className="text-[9px] uppercase tracking-[0.16em] text-white/45">Bathrooms</dt><dd className="mt-2 text-lg">{property.bathrooms}</dd></div>
-                <div><dt className="text-[9px] uppercase tracking-[0.16em] text-white/45">Interior</dt><dd className="mt-2 text-lg">{property.areaSqFt.toLocaleString()} <span className="text-xs text-white/50">sq ft</span></dd></div>
+                <div><dt className="text-[9px] uppercase tracking-[0.16em] text-white/45">Interior</dt><dd className="mt-2 text-lg">{formatPropertyArea(property.areaSqFt)}</dd></div>
               </dl>
 
               <p className="mt-8 text-sm leading-7 text-white/62">{property.description}{property.isDemo ? ' This listing is for demonstration purposes only.' : ''}</p>
@@ -227,7 +281,7 @@ export function PropertyDetailPage() {
                 </div>
               </div>
 
-              <div className="mt-9 border border-white/12 bg-white/[0.025] p-5">
+              <div className="property-agent-panel mt-9 border border-white/12 p-5">
                 <p className="text-[9px] uppercase tracking-[0.18em] text-[var(--agency-color-accent)]">{property.isDemo ? 'Demo agent' : 'Listing agent'}</p>
                 <h2 className="mt-3 font-serif-display text-2xl">{property.agent.name}</h2>
                 <p className="mt-1 text-xs text-white/50">{property.agent.role}</p>
@@ -241,20 +295,22 @@ export function PropertyDetailPage() {
             </section>
           </div>
 
-          <section id="viewing" className="mt-24 grid gap-12 border-t border-white/12 pt-12 lg:grid-cols-[0.8fr_1.2fr]">
+          <section id="viewing" className="property-viewing-panel mt-24 grid gap-12 border-t border-white/12 pt-12 lg:grid-cols-[0.8fr_1.2fr]">
             <div>
               <p className="text-[10px] uppercase tracking-[0.2em] text-[var(--agency-color-accent)]">Viewing request{property.isDemo ? ' · Demo' : ''}</p>
               <h2 className="mt-4 font-serif-display text-4xl">Arrange a visit.</h2>
-              <p className="mt-4 max-w-md text-sm leading-7 text-white/55">Request a viewing for {property.name}. Demo mode validates locally and does not send or store submissions.</p>
+              <p className="mt-4 max-w-md text-sm leading-7 text-white/55">
+                Request a viewing for {property.name}. {isDemoMode() ? 'Demo mode is active; this form will not send or save your enquiry.' : 'An agency team member will follow up to confirm your request.'}
+              </p>
             </div>
             <form noValidate onSubmit={handleViewingSubmit} className="grid gap-5 sm:grid-cols-2">
-              {submissionMode === 'demo' && <p role="status" className="sm:col-span-2 border border-[var(--agency-color-accent)]/35 bg-[var(--agency-color-accent)]/5 p-4 text-sm text-[var(--agency-color-accent-pale)]">Demo request validated. No message was sent or saved.</p>}
+              {submissionMode === 'demo' && <p role="status" className="sm:col-span-2 border border-[var(--agency-color-accent)]/35 bg-[var(--agency-color-accent)]/5 p-4 text-sm text-[var(--agency-color-accent-pale)]">Demo mode: enquiry not sent</p>}
               {submissionMode === 'stored' && <p role="status" className="sm:col-span-2 border border-[var(--agency-color-accent)]/35 bg-[var(--agency-color-accent)]/5 p-4 text-sm text-[var(--agency-color-accent-pale)]">Your request was recorded. An agency team member will follow up to confirm.</p>}
               {submissionError && <p role="alert" className="sm:col-span-2 text-sm text-red-300">{submissionError}</p>}
               <FormField id="viewing-name" label="Your name" name="name" error={fieldErrors.name} />
               <FormField id="viewing-email" label="Email address" name="email" type="email" error={fieldErrors.email} />
-              <FormField id="viewing-phone" label="Phone number" name="phone" type="tel" error={fieldErrors.phone} />
-              <FormField id="viewing-date" label="Preferred date" name="date" type="date" error={fieldErrors.date} />
+              <FormField id="viewing-phone" label="Phone number" name="phone" type="tel" placeholder="09XXXXXXXX or +2519XXXXXXXX" error={fieldErrors.phone} />
+              <FormField id="viewing-date" label="Preferred date" name="date" type="date" min={getAgencyToday()} error={fieldErrors.date} />
               <label htmlFor="viewing-time" className="grid gap-2 text-[10px] uppercase tracking-[0.15em] text-white/55">
                 Preferred time
                 <select id="viewing-time" name="time" defaultValue="" className="h-12 border border-white/15 bg-[var(--agency-color-panel)] px-3 text-sm normal-case tracking-normal text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--agency-color-accent)]">
@@ -292,18 +348,22 @@ function FormField({
   label,
   name,
   type = 'text',
+  min,
+  placeholder,
   error,
 }: {
   id: string
   label: string
   name: string
   type?: string
+  min?: string
+  placeholder?: string
   error?: string
 }) {
   return (
     <label htmlFor={id} className="grid gap-2 text-[10px] uppercase tracking-[0.15em] text-white/55">
       {label}
-      <input id={id} name={name} type={type} className="h-12 border border-white/15 bg-[var(--agency-color-panel)] px-3 text-sm normal-case tracking-normal text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--agency-color-accent)]" />
+      <input id={id} name={name} type={type} min={min} placeholder={placeholder} className="h-12 border border-white/15 bg-[var(--agency-color-panel)] px-3 text-sm normal-case tracking-normal text-white placeholder:text-white/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--agency-color-accent)]" />
       {error && <span className="text-xs normal-case tracking-normal text-red-300">{error}</span>}
     </label>
   )

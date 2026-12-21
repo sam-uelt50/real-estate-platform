@@ -33,6 +33,15 @@ button {
   cursor: pointer;
 }
 
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--agency-color-accent-light);
+  outline-offset: 3px;
+}
+
 ::selection {
   color: var(--agency-color-ink);
   background: var(--agency-color-accent);
@@ -40,4 +49,10 @@ button {
 
 .font-serif-display {
   font-family: var(--agency-font-display);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }

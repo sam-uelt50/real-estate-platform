@@ -1,17 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { LeadManagement } from '../components/LeadManagement'
 import { Navbar } from '../components/Navbar'
 import { useAuth } from '../contexts/AuthContext'
 import { usePageMetadata } from '../hooks/usePageMetadata'
 import { agencyConfig } from '../config/agency.config'
-import { getAgencyProperties, type DashboardProperty } from '../services/properties'
+import { getAgencyProperties, formatPropertyPrice, type AgencyLead, type DashboardProperty } from '../services/properties'
+import { PropertyPhoto } from '../components/PropertyPhoto'
 
 export function AgencyDashboardPage() {
   const { user, membership, signOut } = useAuth()
   const [result, setResult] = useState<{ agencyId: string; properties?: DashboardProperty[]; error?: boolean } | null>(null)
   const [retry, setRetry] = useState(0)
   const [signOutError, setSignOutError] = useState('')
+  const [leadSummary, setLeadSummary] = useState<{ agencyId: string; newLeadCount: number } | null>(null)
   usePageMetadata(`Agency dashboard | ${agencyConfig.brand.name}`, 'Manage and review your agency property catalog.')
 
   useEffect(() => {
@@ -42,8 +44,18 @@ export function AgencyDashboardPage() {
   const loading = !membership || result?.agencyId !== membership.agencyId
   const error = !loading && result?.error === true
   const properties = !loading && !error ? result?.properties ?? [] : []
-  const publishedCount = properties.filter((property) => property.isPublished).length
-  const draftCount = properties.length - publishedCount
+  const agencyId = membership?.agencyId
+  const draftCount = properties.filter((property) => !property.isPublished).length
+  const newLeadCount = agencyId && leadSummary?.agencyId === agencyId
+    ? leadSummary.newLeadCount
+    : null
+  const handleLeadsLoaded = useCallback((leads: AgencyLead[]) => {
+    if (!agencyId) return
+    setLeadSummary({
+      agencyId,
+      newLeadCount: leads.filter((lead) => lead.status === 'New').length,
+    })
+  }, [agencyId])
 
   return (
     <div className="min-h-screen bg-[var(--agency-color-ink)] text-[var(--agency-color-text)]">
@@ -52,8 +64,8 @@ export function AgencyDashboardPage() {
         <div className="mx-auto max-w-[1440px]">
           <div className="flex flex-col gap-6 border-b border-white/10 pb-8 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-[10px] uppercase tracking-[0.2em] text-[var(--agency-color-accent)]">Agency workspace</p>
-              <h1 className="mt-4 font-serif-display text-5xl tracking-[-0.04em]">Property overview.</h1>
+              <p className="text-[10px] uppercase tracking-[0.2em] text-[var(--agency-color-accent)]">{agencyConfig.copy.dashboardLabel}</p>
+              <h1 className="mt-4 font-serif-display text-5xl tracking-[-0.04em]">{agencyConfig.copy.dashboardHeadline}</h1>
               <p className="mt-3 text-sm text-white/55">{user?.email} · {membership?.role}</p>
             </div>
             <div className="flex flex-wrap gap-3">
@@ -64,17 +76,17 @@ export function AgencyDashboardPage() {
 
           {signOutError && <p role="alert" className="mt-5 text-sm text-red-300">{signOutError}</p>}
 
-          <section aria-label="Property totals" className="mt-8 grid gap-4 sm:grid-cols-3">
-            <MetricCard label="Total properties" value={loading ? '—' : properties.length.toString()} />
-            <MetricCard label="Published" value={loading ? '—' : publishedCount.toString()} />
-            <MetricCard label="Draft / hidden" value={loading ? '—' : draftCount.toString()} />
+          <section aria-label="Agency summary" className="dashboard-summary mt-8 grid gap-4 sm:grid-cols-3">
+            <MetricCard label="New leads" value={newLeadCount === null ? '—' : newLeadCount.toString()} description="Awaiting first contact" />
+            <MetricCard label="Average score" value="—" description="Not available in current lead data" />
+            <MetricCard label="Drafts waiting" value={loading ? '—' : draftCount.toString()} description="Properties not yet published" />
           </section>
 
-          <section className="mt-12">
+          <section className="mt-12" aria-labelledby="dashboard-properties-heading">
             <div className="mb-5 flex items-center justify-between gap-4">
               <div>
-                <h2 className="font-serif-display text-3xl">Property catalog</h2>
-                <p className="mt-2 text-sm text-white/45">Read-only overview. Property writes are not enabled in this phase.</p>
+                <h2 id="dashboard-properties-heading" className="font-serif-display text-3xl">Properties</h2>
+                <p className="mt-2 text-sm text-white/45">Current listings and availability. Property edits are not enabled in this view.</p>
               </div>
             </div>
 
@@ -96,25 +108,47 @@ export function AgencyDashboardPage() {
                 <p className="mt-4 text-sm text-white/55">Add properties to this agency in Supabase to see them here.</p>
               </div>
             ) : (
-              <div className="divide-y divide-white/10 border-y border-white/10">
-                {properties.map((property) => (
-                  <article key={property.id} className="grid gap-4 py-5 sm:grid-cols-[1fr_auto] sm:items-center">
-                    <div className="flex items-start gap-4">
-                      {property.images[0] && <img src={property.images[0].src} alt="" className="size-20 shrink-0 object-cover" loading="lazy" />}
-                      <div>
-                        <h3 className="font-serif-display text-xl">{property.name}</h3>
-                        <p className="mt-1 text-xs text-white/50">{property.neighborhood}, {property.location} · {property.type} · {property.transactionType}</p>
-                        <p className="mt-2 text-[10px] uppercase tracking-[0.13em] text-white/45">Updated {new Date(property.updatedAt).toLocaleDateString()}</p>
+              <div className="dashboard-property-grid grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                {properties.map((property) => {
+                  const cardContent = (
+                    <>
+                      <div className="relative aspect-[3/2] overflow-hidden bg-white/5">
+                        <PropertyPhoto
+                          image={property.images[0]}
+                          propertyName={property.name}
+                          propertySlug={property.slug}
+                          propertyType={property.type}
+                          neighborhood={property.neighborhood}
+                          location={property.location}
+                          imageWidth={320}
+                          sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
+                          className="h-full w-full object-cover"
+                          fallbackClassName="property-photo-placeholder"
+                          isDemo={property.isDemo}
+                        />
+                        <span className="absolute left-3 top-3 bg-[var(--agency-color-ink)]/85 px-3 py-2 text-[9px] uppercase tracking-[0.14em] text-[var(--agency-color-accent-light)]">{property.availability}</span>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-4 sm:justify-end">
-                      <span className={`text-[9px] uppercase tracking-[0.15em] ${property.isPublished ? 'text-emerald-200/80' : 'text-white/45'}`}>
-                        {property.isPublished ? 'Published' : 'Draft'}
-                      </span>
-                      {property.isPublished && <Link to={`/properties/${property.slug}`} className="border border-white/15 px-4 py-2 text-[9px] uppercase tracking-[0.12em] hover:border-[var(--agency-color-accent)]">View listing</Link>}
-                    </div>
-                  </article>
-                ))}
+                      <div className="p-5">
+                        <h3 className="font-serif-display text-xl">{property.name}</h3>
+                        <p className="mt-2 text-xs text-white/55">{property.neighborhood}, {property.location}</p>
+                        <p className="mt-4 font-serif-display text-lg text-[var(--agency-color-accent-light)]">{formatPropertyPrice(property)}</p>
+                        <p className="mt-3 text-[9px] uppercase tracking-[0.15em] text-white/40">{property.isPublished ? 'Published listing' : 'Draft'}</p>
+                      </div>
+                    </>
+                  )
+
+                  return (
+                    <article key={property.id} className="dashboard-property-card overflow-hidden border border-white/10 bg-white/[0.025]">
+                      {property.isPublished ? (
+                        <Link to={`/properties/${property.slug}`} className="block focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--agency-color-accent-light)]">
+                          {cardContent}
+                        </Link>
+                      ) : (
+                        <div>{cardContent}</div>
+                      )}
+                    </article>
+                  )
+                })}
               </div>
             )}
           </section>
@@ -124,6 +158,7 @@ export function AgencyDashboardPage() {
               agencyId={membership.agencyId}
               userId={user.id}
               properties={properties}
+              onLeadsLoaded={handleLeadsLoaded}
             />
           )}
         </div>
@@ -132,11 +167,12 @@ export function AgencyDashboardPage() {
   )
 }
 
-function MetricCard({ label, value }: { label: string; value: string }) {
+function MetricCard({ label, value, description }: { label: string; value: string; description: string }) {
   return (
-    <div className="border border-white/10 bg-white/[0.025] p-5">
+    <div className="dashboard-metric border border-white/10 bg-white/[0.025] p-5">
       <p className="text-[9px] uppercase tracking-[0.16em] text-white/45">{label}</p>
       <p className="mt-3 font-serif-display text-3xl text-[var(--agency-color-accent-light)]">{value}</p>
+      <p className="mt-2 text-xs text-white/45">{description}</p>
     </div>
   )
 }

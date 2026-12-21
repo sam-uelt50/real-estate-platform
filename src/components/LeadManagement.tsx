@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { z } from 'zod'
+import { agencyConfig } from '../config/agency.config'
 import {
   addLeadNote,
   getAgencyLeads,
@@ -16,6 +17,13 @@ import {
 const leadStatuses: LeadStatus[] = ['New', 'Contacted', 'Qualified', 'Viewing Scheduled', 'Negotiation', 'Converted', 'Lost']
 const noteSchema = z.string().trim().min(1, 'Enter a note.').max(2000, 'Notes must be 2000 characters or fewer.')
 
+function formatViewingDate(date: string) {
+  return new Intl.DateTimeFormat(agencyConfig.locale, {
+    dateStyle: 'medium',
+    timeZone: agencyConfig.timeZone,
+  }).format(new Date(`${date}T00:00:00Z`))
+}
+
 interface LeadData {
   agencyId: string
   leads: AgencyLead[]
@@ -26,10 +34,12 @@ export function LeadManagement({
   agencyId,
   userId,
   properties,
+  onLeadsLoaded,
 }: {
   agencyId: string
   userId: string
   properties: DashboardProperty[]
+  onLeadsLoaded: (leads: AgencyLead[]) => void
 }) {
   const [loadResult, setLoadResult] = useState<{ agencyId: string; data?: LeadData; error?: boolean } | null>(null)
   const [retry, setRetry] = useState(0)
@@ -45,7 +55,10 @@ export function LeadManagement({
     let active = true
     void Promise.all([getAgencyLeads(agencyId), getAgencyViewingRequests(agencyId)])
       .then(([leads, viewings]) => {
-        if (active) setLoadResult({ agencyId, data: { agencyId, leads, viewings } })
+        if (active) {
+          setLoadResult({ agencyId, data: { agencyId, leads, viewings } })
+          onLeadsLoaded(leads)
+        }
       })
       .catch(() => {
         if (active) setLoadResult({ agencyId, error: true })
@@ -54,7 +67,7 @@ export function LeadManagement({
     return () => {
       active = false
     }
-  }, [agencyId, retry])
+  }, [agencyId, onLeadsLoaded, retry])
 
   useEffect(() => {
     if (!selectedLeadId) return
@@ -131,8 +144,8 @@ export function LeadManagement({
     <section id="leads" className="mt-16 border-t border-white/10 pt-12">
       <div className="mb-6">
         <p className="text-[10px] uppercase tracking-[0.18em] text-[var(--agency-color-accent)]">Enquiries · Agency only</p>
-        <h2 className="mt-3 font-serif-display text-3xl">Lead management.</h2>
-        <p className="mt-2 text-sm text-white/45">Update lead status, review viewing requests, and add private team notes.</p>
+        <h2 className="mt-3 font-serif-display text-3xl">{agencyConfig.copy.leadManagementHeadline}</h2>
+        <p className="mt-2 text-sm text-white/45">{agencyConfig.copy.leadManagementIntroduction}</p>
       </div>
 
       {statusError && <p role="alert" className="mb-5 text-sm text-red-300">{statusError}</p>}
@@ -154,7 +167,7 @@ export function LeadManagement({
           <p className="mt-3 text-sm text-white/55">New public viewing requests will appear here.</p>
         </div>
       ) : (
-        <div className="divide-y divide-white/10 border-y border-white/10">
+        <div className="lead-management-list">
           {data?.leads.map((lead) => {
             const viewings = data.viewings.filter((viewing) => viewing.leadId === lead.id)
             const notesOpen = selectedLeadId === lead.id
@@ -163,12 +176,18 @@ export function LeadManagement({
             const notes = notesOpen && !notesLoading && !notesError ? notesResult?.notes ?? [] : []
 
             return (
-              <article key={lead.id} className="py-6">
+              <article key={lead.id} className="lead-card py-6">
                 <div className="grid gap-5 lg:grid-cols-[1fr_auto] lg:items-start">
                   <div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                       <h3 className="font-serif-display text-2xl">{lead.name}</h3>
                       <span className="text-[9px] uppercase tracking-[0.14em] text-white/40">{new Date(lead.createdAt).toLocaleString()}</span>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <span className="lead-score-badge" aria-label="Lead score unavailable">Score —</span>
+                      <span className={`lead-status-badge lead-status-badge--${lead.status.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}>
+                        {lead.status}
+                      </span>
                     </div>
                     <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-white/65">
                       <a href={`mailto:${lead.email}`} className="hover:text-[var(--agency-color-accent-light)]">{lead.email}</a>
@@ -179,7 +198,7 @@ export function LeadManagement({
 
                     {viewings.map((viewing) => (
                       <p key={viewing.id} className="mt-4 border-l border-[var(--agency-color-accent)]/55 pl-3 text-xs text-[var(--agency-color-accent-pale)]">
-                        Viewing requested: {new Date(`${viewing.requestedFor}T00:00:00`).toLocaleDateString()} · {viewing.preferredTime} · {viewing.status}
+                        Viewing requested: {formatViewingDate(viewing.requestedFor)} · {viewing.preferredTime} · {viewing.status}
                       </p>
                     ))}
                   </div>

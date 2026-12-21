@@ -5,7 +5,13 @@ from uuid import UUID
 from supabase import Client, create_client
 
 from app.config import Settings
-from app.schemas import ExtractedLeadFields, LeadQualification, LeadRecord, PropertyContext
+from app.schemas import (
+    ExtractedLeadFields,
+    LeadQualification,
+    LeadRecord,
+    PropertyContext,
+    ViewingRequestRecord,
+)
 
 
 class TenantResourceNotFound(Exception):
@@ -29,7 +35,9 @@ class LeadRepository:
     def __init__(self, client: Client):
         self.client = client
 
-    def get_pending_lead_ids(self, agency_id: UUID) -> list[UUID]:
+    def get_pending_lead_ids(
+        self, agency_id: UUID, *, include_manual_review: bool = False
+    ) -> list[UUID]:
         leads = (
             self.client.table("leads")
             .select("id")
@@ -40,17 +48,24 @@ class LeadRepository:
         )
         results = (
             self.client.table("lead_ai_results")
-            .select("lead_id")
+            .select("lead_id,needs_manual_review")
             .eq("agency_id", str(agency_id))
             .execute()
             .data
             or []
         )
-        processed_ids = {row["lead_id"] for row in results}
+        result_flags = {
+            str(row["lead_id"]): row.get("needs_manual_review") is True
+            for row in results
+        }
         return [
             UUID(row["id"])
             for row in leads
-            if row["id"] not in processed_ids
+            if row["id"] not in result_flags
+            or (
+                include_manual_review
+                and result_flags[row["id"]]
+            )
         ]
 
     def get_lead(self, agency_id: UUID, lead_id: UUID) -> LeadRecord:
@@ -96,6 +111,41 @@ class LeadRepository:
             return None
         return PropertyContext.model_validate(response.data)
 
+    def get_property_title(
+        self, agency_id: UUID, property_id: UUID | None
+    ) -> str | None:
+        if property_id is None:
+            return None
+
+        response = (
+            self.client.table("properties")
+            .select("title")
+            .eq("id", str(property_id))
+            .eq("agency_id", str(agency_id))
+            .maybe_single()
+            .execute()
+        )
+        if not response.data:
+            return None
+        return response.data["title"]
+
+    def get_viewing_request(
+        self, agency_id: UUID, lead_id: UUID
+    ) -> ViewingRequestRecord | None:
+        response = (
+            self.client.table("viewing_appointments")
+            .select("requested_for,preferred_time")
+            .eq("agency_id", str(agency_id))
+            .eq("lead_id", str(lead_id))
+            .order("created_at", desc=True)
+            .limit(1)
+            .maybe_single()
+            .execute()
+        )
+        if not response.data:
+            return None
+        return ViewingRequestRecord.model_validate(response.data)
+
     def save_result(
         self,
         *,
@@ -106,6 +156,7 @@ class LeadRepository:
         draft_reply: str,
         provider: str,
         model: str,
+        needs_manual_review: bool = False,
     ) -> dict[str, Any]:
         self.get_lead(agency_id, lead_id)
         row = {
@@ -118,6 +169,7 @@ class LeadRepository:
             "qualification_summary": qualification.summary,
             "draft_reply": draft_reply,
             "reply_status": "draft",
+            "needs_manual_review": needs_manual_review,
             "llm_provider": provider,
             "llm_model": model,
             "updated_at": datetime.now(timezone.utc).isoformat(),

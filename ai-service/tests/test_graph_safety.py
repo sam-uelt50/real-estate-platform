@@ -5,7 +5,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import SecretStr
 
 from app.config import Settings
-from app.graph import build_lead_graph
+from app.graph import LeadStepFailure, _with_model_retry, build_lead_graph
 from app.agency_config import AgencyConfig
 from app.schemas import ExtractedLeadFields, LeadQualification, ReplyDraft
 from app.checkpointer import TenantCheckpointSaver
@@ -187,12 +187,49 @@ def test_unknown_draft_placeholder_is_rejected_before_save():
                 }
             },
         )
-    except ValueError as error:
-        assert "unresolved placeholder" in str(error)
+    except LeadStepFailure as error:
+        assert error.step == "placeholder check"
+        assert isinstance(error.cause, ValueError)
     else:
         raise AssertionError("An unresolved draft placeholder was accepted.")
 
     assert repository.saved == []
+    assert len(model.calls) == 4
+
+
+def test_model_step_retries_once_after_validation_error():
+    attempts = 0
+
+    def fail_once(state):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            ExtractedLeadFields.model_validate({"budget": -1})
+        return {"extracted": ExtractedLeadFields().model_dump()}
+
+    result = _with_model_retry("extract", fail_once)({})
+
+    assert attempts == 2
+    assert result["extracted"]["budget"] is None
+
+
+def test_model_step_does_not_retry_temporary_failure():
+    attempts = 0
+
+    def fail_temporarily(state):
+        nonlocal attempts
+        attempts += 1
+        raise TimeoutError("temporary")
+
+    try:
+        _with_model_retry("extract", fail_temporarily)({})
+    except LeadStepFailure as error:
+        assert error.step == "extract"
+        assert isinstance(error.cause, TimeoutError)
+    else:
+        raise AssertionError("A temporary model failure was not propagated.")
+
+    assert attempts == 1
 
 
 def test_langgraph_runs_with_the_tenant_scoped_postgres_saver():

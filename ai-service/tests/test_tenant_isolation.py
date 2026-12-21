@@ -31,8 +31,16 @@ class FakeSupabaseQuery:
         self.operation = "select"
         self.row = None
         self.single = False
+        self.row_limit = None
 
     def select(self, columns):
+        return self
+
+    def order(self, key, desc=False):
+        return self
+
+    def limit(self, count):
+        self.row_limit = count
         return self
 
     def eq(self, key, value):
@@ -73,7 +81,14 @@ class FakeSupabaseQuery:
             for row in rows
             if all(str(row.get(key)) == str(value) for key, value in self.filters.items())
         ]
-        if self.table_name in {"leads", "deployment_settings", "properties"}:
+        if self.row_limit is not None:
+            matches = matches[: self.row_limit]
+        if self.table_name in {
+            "leads",
+            "deployment_settings",
+            "properties",
+            "viewing_appointments",
+        }:
             if self.table_name != "leads" or self.single:
                 assert "agency_id" in self.filters
         data = (matches[0] if matches else None) if self.single else matches
@@ -117,6 +132,20 @@ class FakeSupabase:
                     "is_published": True,
                 }
             ],
+            "viewing_appointments": [
+                {
+                    "agency_id": AGENCY_A,
+                    "lead_id": LEAD_A,
+                    "requested_for": "2026-12-20",
+                    "preferred_time": "Afternoon",
+                },
+                {
+                    "agency_id": AGENCY_B,
+                    "lead_id": LEAD_B,
+                    "requested_for": "2026-12-21",
+                    "preferred_time": "Morning",
+                },
+            ],
             "lead_ai_results": [],
         }
         self.upserts = []
@@ -145,6 +174,26 @@ def test_agency_a_cannot_read_or_write_agency_b_leads_or_properties():
     assert client.upserts == []
 
 
+def test_viewing_request_lookup_is_scoped_to_agency_and_lead():
+    repository = LeadRepository(FakeSupabase())
+
+    request = repository.get_viewing_request(UUID(AGENCY_A), UUID(LEAD_A))
+    assert request is not None
+    assert request.requested_for.isoformat() == "2026-12-20"
+    assert request.preferred_time == "Afternoon"
+    assert repository.get_viewing_request(UUID(AGENCY_A), UUID(LEAD_B)) is None
+
+
+def test_property_title_lookup_is_scoped_to_agency():
+    repository = LeadRepository(FakeSupabase())
+
+    assert (
+        repository.get_property_title(UUID(AGENCY_B), UUID(LEAD_B))
+        == "Agency B Home"
+    )
+    assert repository.get_property_title(UUID(AGENCY_A), UUID(LEAD_B)) is None
+
+
 def test_saved_ai_result_is_a_draft_and_tenant_keyed():
     client = FakeSupabase()
     repository = LeadRepository(client)
@@ -164,6 +213,26 @@ def test_saved_ai_result_is_a_draft_and_tenant_keyed():
     assert row["agency_id"] == AGENCY_A
     assert row["lead_id"] == LEAD_A
     assert row["reply_status"] == "draft"
+    assert row["needs_manual_review"] is False
+
+
+def test_saved_ai_result_can_be_marked_for_manual_review():
+    client = FakeSupabase()
+    repository = LeadRepository(client)
+
+    repository.save_result(
+        agency_id=UUID(AGENCY_A),
+        lead_id=UUID(LEAD_A),
+        extracted=ExtractedLeadFields(),
+        qualification=LeadQualification(score=0, summary="Manual review required."),
+        draft_reply="A generic fallback reply.",
+        provider="ollama",
+        model="test-model",
+        needs_manual_review=True,
+    )
+
+    _, row = client.upserts[0]
+    assert row["needs_manual_review"] is True
 
 
 def test_pending_lead_lookup_is_tenant_scoped_and_excludes_saved_results():
@@ -173,9 +242,19 @@ def test_pending_lead_lookup_is_tenant_scoped_and_excludes_saved_results():
     assert repository.get_pending_lead_ids(UUID(AGENCY_A)) == [UUID(LEAD_A)]
 
     client.rows["lead_ai_results"].append(
-        {"agency_id": AGENCY_A, "lead_id": LEAD_A}
+        {
+            "agency_id": AGENCY_A,
+            "lead_id": LEAD_A,
+            "needs_manual_review": False,
+        }
     )
     assert repository.get_pending_lead_ids(UUID(AGENCY_A)) == []
+
+    client.rows["lead_ai_results"][0]["needs_manual_review"] = True
+    assert repository.get_pending_lead_ids(UUID(AGENCY_A)) == []
+    assert repository.get_pending_lead_ids(
+        UUID(AGENCY_A), include_manual_review=True
+    ) == [UUID(LEAD_A)]
 
 
 def test_repeated_webhooks_upsert_only_one_result_row():

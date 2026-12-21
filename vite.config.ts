@@ -12,18 +12,6 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             {
-              name: 'three-core',
-              test: /[\\/]node_modules[\\/]three[\\/]/,
-            },
-            {
-              name: 'react-three-fiber',
-              test: /[\\/]node_modules[\\/]@react-three[\\/]fiber[\\/]/,
-            },
-            {
-              name: 'react-three-drei',
-              test: /[\\/]node_modules[\\/]@react-three[\\/]drei[\\/]/,
-            },
-            {
               name: 'react-vendor',
               test: /[\\/]node_modules[\\/](?:react|react-dom|react-router|react-router-dom)[\\/]/,
             },

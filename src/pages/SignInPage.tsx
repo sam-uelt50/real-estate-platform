@@ -63,8 +63,8 @@ export function SignInPage() {
       <main className="px-5 pb-24 pt-36 sm:px-8">
         <section className="mx-auto max-w-lg border border-white/10 bg-white/[0.025] p-7 sm:p-10">
           <p className="text-[10px] uppercase tracking-[0.2em] text-[var(--agency-color-accent)]">Agency portal</p>
-          <h1 className="mt-4 font-serif-display text-4xl">Welcome back.</h1>
-          <p className="mt-3 text-sm leading-6 text-white/55">Sign in with an account provisioned for your agency.</p>
+          <h1 className="mt-4 font-serif-display text-4xl">{agencyConfig.copy.signInHeadline}</h1>
+          <p className="mt-3 text-sm leading-6 text-white/55">{agencyConfig.copy.signInIntroduction}</p>
 
           {!configured && (
             <p role="alert" className="mt-6 border border-amber-200/20 bg-amber-200/5 p-4 text-sm text-amber-100/80">

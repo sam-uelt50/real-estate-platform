@@ -5,9 +5,12 @@ import { AuthProvider } from './contexts/AuthProvider'
 import './index.css'
 import App from './App.tsx'
 import { agencyConfig } from './config/agency.config'
+import { isDemoMode } from './services/demoMode'
 
 document.documentElement.lang = agencyConfig.locale
-document.title = agencyConfig.brand.browserTitle
+document.title = isDemoMode()
+  ? `${agencyConfig.brand.browserTitle} | ${agencyConfig.copy.demoBanner}`
+  : agencyConfig.brand.browserTitle
 document.documentElement.style.setProperty('--agency-font-body', agencyConfig.fonts.body)
 document.documentElement.style.setProperty('--agency-font-display', agencyConfig.fonts.display)
 

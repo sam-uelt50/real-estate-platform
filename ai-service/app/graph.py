@@ -1,9 +1,10 @@
 import json
 import logging
 import re
-from typing import Any, TypedDict
+from typing import Any, Callable, TypedDict
 from uuid import UUID
 
+import httpx
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -23,6 +24,27 @@ from app.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+_TEMPORARY_MODEL_ERROR_NAMES = frozenset(
+    {
+        "DeadlineExceeded",
+        "ResourceExhausted",
+        "ServiceUnavailable",
+        "TimeoutException",
+        "ConnectTimeout",
+        "ReadTimeout",
+        "WriteTimeout",
+        "PoolTimeout",
+        "RemoteProtocolError",
+    }
+)
+
+
+class LeadStepFailure(Exception):
+    def __init__(self, step: str, cause: Exception):
+        self.step = step
+        self.cause = cause
+        super().__init__(step)
 
 
 class LeadState(TypedDict, total=False):
@@ -51,6 +73,67 @@ def _structured_call(model: BaseChatModel, schema: type, system: str, data: dict
         ]
     )
     return result if isinstance(result, schema) else schema.model_validate(result)
+
+
+def is_temporary_model_failure(error: Exception) -> bool:
+    current: BaseException | None = error
+    seen = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(
+            current,
+            (TimeoutError, ConnectionError, httpx.TimeoutException, httpx.NetworkError),
+        ):
+            return True
+        if type(current).__name__ in _TEMPORARY_MODEL_ERROR_NAMES:
+            return True
+        for attr in ("status_code", "status", "code"):
+            status = getattr(current, attr, None)
+            status = getattr(status, "value", status)
+            if isinstance(status, int) and (
+                status in {408, 429} or 500 <= status <= 599
+            ):
+                return True
+        current = (
+            current.__cause__
+            or current.__context__
+            or getattr(current, "cause", None)
+        )
+    return False
+
+
+def _with_model_retry(
+    step: str, node: Callable[[LeadState], dict[str, Any]]
+) -> Callable[[LeadState], dict[str, Any]]:
+    def run(state: LeadState) -> dict[str, Any]:
+        for attempt in range(2):
+            try:
+                return node(state)
+            except LeadStepFailure as failure:
+                if is_temporary_model_failure(failure.cause):
+                    raise
+                if attempt == 1:
+                    raise
+            except Exception as error:
+                if is_temporary_model_failure(error) or attempt == 1:
+                    raise LeadStepFailure(step, error) from error
+        raise RuntimeError("The model step did not complete.")
+
+    return run
+
+
+def _with_step(
+    step: str, node: Callable[[LeadState], dict[str, Any]]
+) -> Callable[[LeadState], dict[str, Any]]:
+    def run(state: LeadState) -> dict[str, Any]:
+        try:
+            return node(state)
+        except LeadStepFailure:
+            raise
+        except Exception as error:
+            raise LeadStepFailure(step, error) from error
+
+    return run
 
 
 def _property_payload(context: PropertyContext | None) -> dict[str, str] | None:
@@ -139,8 +222,12 @@ def build_lead_graph(
                 "reply_signature": signature,
             },
         )
+        try:
+            repaired_draft = _repair_draft_placeholders(draft.text, agency_config)
+        except Exception as error:
+            raise LeadStepFailure("placeholder check", error) from error
         return {
-            "draft_reply": _repair_draft_placeholders(draft.text, agency_config)
+            "draft_reply": repaired_draft
         }
 
     def save_result(state: LeadState) -> dict[str, bool]:
@@ -158,10 +245,10 @@ def build_lead_graph(
         return {"result_saved": True}
 
     builder = StateGraph(LeadState)
-    builder.add_node("extract", extract_fields)
-    builder.add_node("qualify", qualify_lead)
-    builder.add_node("draft", draft_reply)
-    builder.add_node("save", save_result)
+    builder.add_node("extract", _with_model_retry("extract", extract_fields))
+    builder.add_node("qualify", _with_model_retry("qualify", qualify_lead))
+    builder.add_node("draft", _with_model_retry("draft", draft_reply))
+    builder.add_node("save", _with_step("save", save_result))
     builder.add_edge(START, "extract")
     builder.add_edge("extract", "qualify")
     builder.add_edge("qualify", "draft")
@@ -180,15 +267,20 @@ def process_lead(
     checkpointer: TenantCheckpointSaver,
     model: BaseChatModel | None = None,
 ) -> tuple[LeadRecord, ExtractedLeadFields, LeadQualification, str, PropertyContext | None]:
-    lead = repository.get_lead(agency_id, lead_id)
-    property_context = repository.get_property_context(agency_id, lead.property_id)
-    graph = build_lead_graph(
-        settings=settings,
-        agency_config=agency_config,
-        repository=repository,
-        checkpointer=checkpointer,
-        model=model,
-    )
+    try:
+        lead = repository.get_lead(agency_id, lead_id)
+        property_context = repository.get_property_context(agency_id, lead.property_id)
+        graph = build_lead_graph(
+            settings=settings,
+            agency_config=agency_config,
+            repository=repository,
+            checkpointer=checkpointer,
+            model=model,
+        )
+    except LeadStepFailure:
+        raise
+    except Exception as error:
+        raise LeadStepFailure("extract", error) from error
     thread_id = f"{agency_id}:{lead_id}"
     run_config = {
         "configurable": {
@@ -199,29 +291,39 @@ def process_lead(
         }
     }
     try:
-        result = graph.invoke(
-            {
-                "agency_id": str(agency_id),
-                "lead_id": str(lead_id),
-                "lead": {
-                    "id": str(lead.id),
-                    "agency_id": str(lead.agency_id),
-                    "name": lead.name,
-                    "message": lead.message,
+        try:
+            result = graph.invoke(
+                {
+                    "agency_id": str(agency_id),
+                    "lead_id": str(lead_id),
+                    "lead": {
+                        "id": str(lead.id),
+                        "agency_id": str(lead.agency_id),
+                        "name": lead.name,
+                        "message": lead.message,
+                    },
+                    "property": _property_payload(property_context),
                 },
-                "property": _property_payload(property_context),
-            },
-            config=run_config,
-        )
+                config=run_config,
+            )
+        except LeadStepFailure:
+            raise
+        except Exception as error:
+            raise LeadStepFailure("extract", error) from error
     finally:
         if checkpointer.has_pending_writes(run_config):
             logger.warning("Lead graph completed with pending checkpoint writes.")
-    if not result.get("result_saved"):
-        raise RuntimeError("The lead processing graph did not save its result.")
-    return (
-        lead,
-        ExtractedLeadFields.model_validate(result["extracted"]),
-        LeadQualification.model_validate(result["qualification"]),
-        result["draft_reply"],
-        property_context,
-    )
+    try:
+        if not result.get("result_saved"):
+            raise RuntimeError("The lead processing graph did not save its result.")
+        return (
+            lead,
+            ExtractedLeadFields.model_validate(result["extracted"]),
+            LeadQualification.model_validate(result["qualification"]),
+            result["draft_reply"],
+            property_context,
+        )
+    except LeadStepFailure:
+        raise
+    except Exception as error:
+        raise LeadStepFailure("save", error) from error

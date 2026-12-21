@@ -101,7 +101,10 @@ def test_repeated_webhook_is_accepted_and_background_failure_is_logged(caplog):
     ]
 
     assert [response.status_code for response in responses] == [202, 202]
-    assert "Background lead processing failed (error_type=RuntimeError)." in caplog.text
+    assert (
+        "Background lead processing failed "
+        "(step=extract,error_type=RuntimeError,pydantic_errors=none)."
+    ) in caplog.text
     assert "private lead row content" not in caplog.text
 
 

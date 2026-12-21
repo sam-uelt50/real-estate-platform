@@ -1,3 +1,4 @@
+import argparse
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -6,6 +7,16 @@ from app.main import LeadService, process_pending_leads
 
 
 DEV_PROJECT_REF = "faomisnldjxannqydyzo"
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--include-manual-review",
+        action="store_true",
+        help="Reprocess leads that already have a manual-review fallback.",
+    )
+    return parser.parse_args(argv)
 
 
 def _validate_dev_settings(settings: Settings) -> None:
@@ -46,14 +57,19 @@ def _get_test_agency_id(service: LeadService) -> UUID:
     return agency_id
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     service = None
     try:
+        args = _parse_args(argv)
         settings = Settings()
         _validate_dev_settings(settings)
         service = LeadService(settings)
         agency_id = _get_test_agency_id(service)
-        processed = process_pending_leads(service, agency_id)
+        processed = process_pending_leads(
+            service,
+            agency_id,
+            include_manual_review=args.include_manual_review,
+        )
         print(f"Processed {processed} pending lead(s).")
         return 0
     except Exception as error:
