@@ -1,7 +1,9 @@
+
 import { useState } from 'react'
 import { agencyConfig } from '../config/agency.config'
 import type { Property } from '../services/properties'
 import { getOptimizedPropertyImageSrc } from '../services/properties'
+import { getLocalPropertyImage } from '../data/localPropertyImages'
 import { PropertyArtwork } from './PropertyArtwork'
 
 interface PropertyPhotoProps {
@@ -36,7 +38,30 @@ export function PropertyPhoto({
   const [failedSource, setFailedSource] = useState<string>()
   const [loadedSource, setLoadedSource] = useState<string>()
 
-  if (!image || failedSource === image.src) {
+  const localFallbackEnabled =
+    import.meta.env.VITE_LOCAL_PHOTO_FALLBACK === 'true' &&
+    (!import.meta.env.PROD ||
+      import.meta.env.VITE_ALLOW_DEMO_IN_PROD === 'true')
+
+  const localImage = localFallbackEnabled
+    ? getLocalPropertyImage(propertySlug)
+    : undefined
+
+  // Prefer the database image unless it has failed.
+  const databaseImage =
+    image && failedSource !== image.src ? image : undefined
+
+  // Use a local frontend image if the database image is missing or failed.
+  const activeImage =
+    databaseImage ??
+    (localImage && failedSource !== localImage.src
+      ? localImage
+      : undefined)
+
+  const usingLocalFallback =
+    Boolean(activeImage && localImage && activeImage.src === localImage.src)
+
+  if (!activeImage) {
     return (
       <PropertyArtwork
         propertyName={propertyName}
@@ -52,27 +77,43 @@ export function PropertyPhoto({
   return (
     <span
       className={`property-photo__frame${className ? ` ${className}` : ''}`}
-      style={{ backgroundColor: image.placeholderColor ?? 'var(--agency-color-hero-stone)' }}
+      style={{
+        backgroundColor:
+          activeImage.placeholderColor ?? 'var(--agency-color-hero-stone)',
+      }}
       aria-hidden={ariaHidden}
     >
       <img
-        src={image.srcSet ? image.src : getOptimizedPropertyImageSrc(image.src, imageWidth)}
-        srcSet={image.srcSet}
-        alt={image.alt || `${propertyName} in ${neighborhood}, ${location}`}
-        width={image.width}
-        height={image.height}
+        src={
+          activeImage.srcSet
+            ? activeImage.src
+            : getOptimizedPropertyImageSrc(activeImage.src, imageWidth)
+        }
+        srcSet={activeImage.srcSet}
+        alt={
+          activeImage.alt ||
+          `${propertyName} in ${neighborhood}, ${location}`
+        }
+        width={activeImage.width}
+        height={activeImage.height}
         loading="lazy"
         decoding="async"
-        sizes={sizes ?? image.sizes ?? '100vw'}
-        className={`property-photo__image${loadedSource === image.src ? ' is-loaded' : ''}`}
-        style={{ objectPosition: image.objectPosition ?? '50% 50%' }}
+        sizes={sizes ?? activeImage.sizes ?? '100vw'}
+        className={`property-photo__image${loadedSource === activeImage.src ? ' is-loaded' : ''}`}
+        style={{
+          objectPosition: activeImage.objectPosition ?? '50% 50%',
+        }}
         aria-hidden={ariaHidden}
-        onLoad={() => setLoadedSource(image.src)}
-        onError={() => setFailedSource(image.src)}
+        onLoad={() => setLoadedSource(activeImage.src)}
+        onError={() => setFailedSource(activeImage.src)}
       />
-      {isDemo && loadedSource === image.src && (
-        <span className="property-photo__label" aria-hidden="true">{agencyConfig.copy.samplePhotoLabel}</span>
-      )}
+
+      {(isDemo || usingLocalFallback) &&
+        loadedSource === activeImage.src && (
+          <span className="property-photo__label" aria-hidden="true">
+            {agencyConfig.copy.samplePhotoLabel}
+          </span>
+        )}
     </span>
   )
 }
