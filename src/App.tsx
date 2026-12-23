@@ -1,12 +1,12 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { motion, useReducedMotion } from 'framer-motion'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import './App.css'
 import { Navbar } from './components/Navbar'
+import { StaticArchitecture } from './components/StaticArchitecture'
 import { PropertyCard } from './components/PropertyCard'
-import { PropertyImageShowcase } from './components/PropertyImageShowcase'
 import { PropertyDetailPage } from './pages/PropertyDetailPage'
 import { PropertiesPage } from './pages/PropertiesPage'
 import { AgencyDashboardPage } from './pages/AgencyDashboardPage'
@@ -23,52 +23,7 @@ import {
 import { isDemoMode } from './services/demoMode'
 import { agencyConfig } from './config/agency.config'
 
-const HeroScene = lazy(() => import('./components/HeroScene'))
-
-class SceneErrorBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-
-  render() {
-    return this.state.failed ? this.props.fallback : this.props.children
-  }
-}
-
-function supportsWebGL() {
-  try {
-    const canvas = document.createElement('canvas')
-    return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'))
-  } catch {
-    return false
-  }
-}
-
-function isLowPowerDevice() {
-  const extendedNavigator = navigator as Navigator & {
-    connection?: { saveData?: boolean; effectiveType?: string }
-    deviceMemory?: number
-  }
-  const connection = extendedNavigator.connection
-  return Boolean(
-    connection?.saveData
-    || connection?.effectiveType === '2g'
-    || connection?.effectiveType === 'slow-2g'
-    || (extendedNavigator.deviceMemory !== undefined && extendedNavigator.deviceMemory <= 4),
-  )
-}
-
-function StaticArchitecture() {
-  return (
-    <div className="hero-architecture-fallback" aria-hidden="true">
-      <span className="hero-architecture-fallback__wall" />
-      <span className="hero-architecture-fallback__glass" />
-      <span className="hero-architecture-fallback__roof" />
-    </div>
-  )
-}
+const HeroExperience = lazy(() => import('./components/HeroExperience').then((module) => ({ default: module.HeroExperience })))
 
 function DemoModeBanner() {
   if (!isDemoMode()) return null
@@ -82,25 +37,43 @@ function DemoModeBanner() {
 
 function HomePage() {
   const rootRef = useRef<HTMLDivElement>(null)
-  const [coarsePointer] = useState(() => window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 640)
-  const [lowPower] = useState(isLowPowerDevice)
-  const [webglAvailable] = useState(supportsWebGL)
+  const [sceneReady, setSceneReady] = useState(false)
   const prefersReducedMotion = useReducedMotion()
-  const useFallback = coarsePointer || lowPower || !webglAvailable || prefersReducedMotion
   const [properties, setProperties] = useState<Property[]>([])
-  const [heroProperty, setHeroProperty] = useState<Property>()
   const [propertiesLoading, setPropertiesLoading] = useState(true)
   const [propertiesError, setPropertiesError] = useState<PropertyLoadErrorCategory | null>(null)
   const photographProperties = useMemo(
     () => properties.filter((property) => property.images.length > 0),
     [properties],
   )
-  const featuredProperty = heroProperty ?? photographProperties[0]
-  const setActiveHeroProperty = useCallback((property: Property | undefined) => {
-    setHeroProperty(property)
-  }, [])
+  const featuredProperty = photographProperties[0]
 
   usePageMetadata(agencyConfig.brand.browserTitle, agencyConfig.brand.description)
+
+  useEffect(() => {
+    let active = true
+    let timeoutId: number | undefined
+    let idleId: number | undefined
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout?: number }) => number
+      cancelIdleCallback?: (handle: number) => void
+    }
+    const loadScene = () => {
+      if (active) setSceneReady(true)
+    }
+
+    if (idleWindow.requestIdleCallback) {
+      idleId = idleWindow.requestIdleCallback(loadScene, { timeout: 2000 })
+    } else {
+      timeoutId = window.setTimeout(loadScene, 1200)
+    }
+
+    return () => {
+      active = false
+      if (idleId !== undefined) idleWindow.cancelIdleCallback?.(idleId)
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+    }
+  }, [])
 
   useEffect(() => {
     if (!prefersReducedMotion) {
@@ -120,26 +93,11 @@ function HomePage() {
           )
         })
 
-        if (!coarsePointer) {
-          const heroVisual = rootRef.current?.querySelector<HTMLElement>('[data-hero-parallax]')
-          if (heroVisual) {
-            gsap.to(heroVisual, {
-              yPercent: 6,
-              ease: 'none',
-              scrollTrigger: {
-                trigger: '#home-hero',
-                start: 'top top',
-                end: 'bottom top',
-                scrub: 0.7,
-              },
-            })
-          }
-        }
       }, rootRef)
 
       return () => context.revert()
     }
-  }, [coarsePointer, prefersReducedMotion])
+  }, [prefersReducedMotion])
 
   useEffect(() => {
     let active = true
@@ -168,19 +126,24 @@ function HomePage() {
           id="home-hero"
           className="hero-section relative isolate min-h-[780px] overflow-hidden border-b border-white/8 pt-20 lg:min-h-[min(920px,100svh)]"
         >
-          <PropertyImageShowcase
-            properties={photographProperties}
-            reducedMotion={Boolean(prefersReducedMotion)}
-            onActiveProperty={setActiveHeroProperty}
-          />
+          <div className="hero-scene-gradient pointer-events-none absolute inset-0" aria-hidden="true" />
+          <div className="hero-scene-layer pointer-events-none absolute inset-0">
+            {!sceneReady ? (
+              <StaticArchitecture />
+            ) : (
+              <Suspense fallback={<StaticArchitecture />}>
+                <HeroExperience />
+                </Suspense>
+            )}
+          </div>
           <div className="hero-scrim" aria-hidden="true" />
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_76%_44%,var(--agency-color-accent-glow),transparent_30rem)]" />
-          <div className="relative z-10 mx-auto grid grid-cols-1 min-h-[700px] max-w-[1440px] items-center px-5 sm:px-8 lg:min-h-[calc(100svh-5rem)] lg:grid-cols-[minmax(0,46fr)_minmax(0,54fr)] lg:px-12">
+          <div className="pointer-events-none absolute inset-0 z-[2] bg-[radial-gradient(circle_at_76%_44%,var(--agency-color-accent-glow),transparent_30rem)]" />
+          <div className="relative z-10 mx-auto flex min-h-[700px] max-w-[1440px] items-center px-5 sm:px-8 lg:min-h-[calc(100svh-5rem)] lg:px-12">
             <motion.div
               initial={prefersReducedMotion ? false : { opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: prefersReducedMotion ? 0 : 0.9, ease: 'easeOut' }}
-              className="relative z-10 min-w-0 w-full pt-16 lg:pt-0"
+              className="hero-copy relative z-10 min-w-0 w-full pt-16 lg:pt-0"
             >
               <p className="mb-7 flex items-center gap-3 text-[10px] uppercase tracking-[0.32em] text-[var(--agency-color-accent)]">
                 <span className="h-px w-10 bg-[var(--agency-color-accent)]" />
@@ -211,42 +174,25 @@ function HomePage() {
               </a>
             </motion.div>
 
-            <motion.div
-              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: prefersReducedMotion ? 0 : 1.2, delay: prefersReducedMotion ? 0 : 0.15 }}
-              className="relative -mx-5 h-[340px] sm:-mx-8 sm:h-[480px] lg:mx-0 lg:h-[min(680px,78svh)]"
-              data-hero-parallax
-            >
-              {useFallback ? (
-                <StaticArchitecture />
-              ) : (
-                <SceneErrorBoundary fallback={<StaticArchitecture />}>
-                  <Suspense fallback={<StaticArchitecture />}>
-                    <HeroScene />
-                  </Suspense>
-                </SceneErrorBoundary>
-              )}
-              {featuredProperty ? (
-                <Link
-                  to={`/properties/${featuredProperty.slug}`}
-                  className="hero-property-card absolute bottom-4 right-5 z-10 block w-[min(340px,calc(100%-2.5rem))] p-5 text-white sm:bottom-8 sm:right-8 lg:bottom-12 lg:right-2"
-                >
-                  <span className="flex items-center justify-between gap-4 text-[8px] uppercase tracking-[0.2em] text-[var(--agency-color-accent-light)]">
-                    <span>{featuredProperty.isDemo ? `${agencyConfig.copy.sampleListingLabel} · Demo` : 'A selected residence'}</span>
-                    <span aria-hidden="true">↗</span>
-                  </span>
-                  <span className="mt-3 block font-serif-display text-2xl">{featuredProperty.name}</span>
-                  <span className="mt-1 block text-[10px] uppercase tracking-[0.14em] text-white/55">{featuredProperty.neighborhood}, {featuredProperty.location}</span>
-                  <span className="mt-4 block border-t border-white/15 pt-3 text-sm text-white/85">{formatPropertyPrice(featuredProperty)}</span>
-                </Link>
-              ) : (
-                <span className="absolute bottom-4 right-5 z-10 border border-white/15 bg-black/45 px-3 py-2 text-[8px] uppercase tracking-[0.2em] text-white/65 backdrop-blur sm:bottom-8 sm:right-8">
-                  Architectural study
-                </span>
-              )}
-            </motion.div>
           </div>
+          {featuredProperty ? (
+            <Link
+              to={`/properties/${featuredProperty.slug}`}
+              className="hero-property-card absolute bottom-6 right-6 z-10 hidden w-[min(340px,calc(100%-3rem))] p-5 text-white lg:block"
+            >
+              <span className="flex items-center justify-between gap-4 text-[8px] uppercase tracking-[0.2em] text-[var(--agency-color-accent-light)]">
+                <span>{featuredProperty.isDemo ? agencyConfig.copy.sampleListingLabel : agencyConfig.copy.homeHeroSelectedResidenceLabel}</span>
+                <span aria-hidden="true">↗</span>
+              </span>
+              <span className="mt-3 block font-serif-display text-2xl">{featuredProperty.name}</span>
+              <span className="mt-1 block text-[10px] uppercase tracking-[0.14em] text-white/80">{featuredProperty.neighborhood}, {featuredProperty.location}</span>
+              <span className="mt-4 block border-t border-white/15 pt-3 text-sm text-white/90">{formatPropertyPrice(featuredProperty)}</span>
+            </Link>
+          ) : (
+            <span className="absolute bottom-6 right-6 z-10 border border-white/15 bg-[var(--agency-color-ink)]/85 px-3 py-2 text-[8px] uppercase tracking-[0.2em] text-white backdrop-blur">
+              {agencyConfig.copy.homeHeroArchitecturalStudyCaption}
+            </span>
+          )}
         </section>
 
         <section id="residences" className="bg-[var(--agency-color-paper)] px-5 py-24 text-[var(--agency-color-text-dark)] sm:px-8 lg:px-12 lg:py-32">

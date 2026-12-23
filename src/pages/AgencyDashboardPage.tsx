@@ -5,32 +5,59 @@ import { Navbar } from '../components/Navbar'
 import { useAuth } from '../contexts/AuthContext'
 import { usePageMetadata } from '../hooks/usePageMetadata'
 import { agencyConfig } from '../config/agency.config'
-import { getAgencyProperties, formatPropertyPrice, type AgencyLead, type DashboardProperty } from '../services/properties'
+import {
+  formatPropertyPrice,
+  getAgencyProperties,
+  getPropertyLoadErrorCategory,
+  mergePropertySources,
+  type AgencyLead,
+  type DashboardProperty,
+  type PropertyLoadErrorCategory,
+} from '../services/properties'
 import { PropertyPhoto } from '../components/PropertyPhoto'
+import { demoProperties } from '../data/demoProperties'
 
 export function AgencyDashboardPage() {
   const { user, membership, signOut } = useAuth()
-  const [result, setResult] = useState<{ agencyId: string; properties?: DashboardProperty[]; error?: boolean } | null>(null)
+  const [result, setResult] = useState<{
+    agencyId: string
+    properties?: DashboardProperty[]
+    errorCategory?: PropertyLoadErrorCategory
+  } | null>(null)
   const [retry, setRetry] = useState(0)
   const [signOutError, setSignOutError] = useState('')
   const [leadSummary, setLeadSummary] = useState<{ agencyId: string; newLeadCount: number } | null>(null)
+  const localCollectionEnabled =
+    import.meta.env.VITE_DASHBOARD_LOCAL_COLLECTION === 'true' &&
+    (!import.meta.env.PROD || import.meta.env.VITE_ALLOW_DEMO_IN_PROD === 'true')
   usePageMetadata(`Agency dashboard | ${agencyConfig.brand.name}`, 'Manage and review your agency property catalog.')
 
   useEffect(() => {
     if (!membership) return
     let active = true
     void getAgencyProperties(membership.agencyId)
-      .then((properties) => {
+      .then((databaseProperties) => {
+        const properties = localCollectionEnabled
+          ? mergePropertySources(databaseProperties, demoProperties)
+          : databaseProperties
         if (active) setResult({ agencyId: membership.agencyId, properties })
       })
-      .catch(() => {
-        if (active) setResult({ agencyId: membership.agencyId, error: true })
+      .catch((error: unknown) => {
+        if (active) {
+          setResult({
+            agencyId: membership.agencyId,
+            properties: localCollectionEnabled
+              ? mergePropertySources([], demoProperties)
+              : undefined,
+            errorCategory: getPropertyLoadErrorCategory(error),
+          })
+        }
       })
 
     return () => {
       active = false
     }
-  }, [membership, retry])
+  }, [localCollectionEnabled, membership, retry])
 
   async function handleSignOut() {
     setSignOutError('')
@@ -42,10 +69,12 @@ export function AgencyDashboardPage() {
   }
 
   const loading = !membership || result?.agencyId !== membership.agencyId
-  const error = !loading && result?.error === true
+  const error = !loading && result?.errorCategory !== undefined && !localCollectionEnabled
   const properties = !loading && !error ? result?.properties ?? [] : []
   const agencyId = membership?.agencyId
-  const draftCount = properties.filter((property) => !property.isPublished).length
+  const draftCount = properties.filter(
+    (property) => property.source !== 'front-end' && property.isPublished === false,
+  ).length
   const newLeadCount = agencyId && leadSummary?.agencyId === agencyId
     ? leadSummary.newLeadCount
     : null
@@ -90,6 +119,12 @@ export function AgencyDashboardPage() {
               </div>
             </div>
 
+            {!loading && localCollectionEnabled && result?.errorCategory && (
+              <p role="alert" className="mb-5 border border-amber-200/20 bg-amber-200/5 p-4 text-sm text-amber-100/85">
+                Live listings could not be loaded; showing front-end sample listings. Error category: {result.errorCategory}.
+              </p>
+            )}
+
             {loading ? (
               <div role="status" className="space-y-3">
                 <div className="h-20 animate-pulse bg-white/5" />
@@ -130,16 +165,30 @@ export function AgencyDashboardPage() {
                       </div>
                       <div className="p-5">
                         <h3 className="font-serif-display text-xl">{property.name}</h3>
+                        {property.source === 'front-end' && (
+                          <span
+                            className="mt-3 inline-flex border border-[var(--agency-color-accent)]/45 bg-[var(--agency-color-accent)]/5 px-3 py-2 text-[9px] uppercase tracking-[0.14em] text-[var(--agency-color-accent-light)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--agency-color-accent-light)]"
+                            title={agencyConfig.copy.frontEndSampleTooltip}
+                            aria-label={`${agencyConfig.copy.frontEndSampleLabel}. ${agencyConfig.copy.frontEndSampleTooltip}`}
+                            tabIndex={0}
+                          >
+                            {agencyConfig.copy.frontEndSampleLabel}
+                          </span>
+                        )}
                         <p className="mt-2 text-xs text-white/55">{property.neighborhood}, {property.location}</p>
                         <p className="mt-4 font-serif-display text-lg text-[var(--agency-color-accent-light)]">{formatPropertyPrice(property)}</p>
-                        <p className="mt-3 text-[9px] uppercase tracking-[0.15em] text-white/40">{property.isPublished ? 'Published listing' : 'Draft'}</p>
+                        {property.source !== 'front-end' && (
+                          <p className="mt-3 text-[9px] uppercase tracking-[0.15em] text-white/40">{property.isPublished ? 'Published listing' : 'Draft'}</p>
+                        )}
                       </div>
                     </>
                   )
 
                   return (
                     <article key={property.id} className="dashboard-property-card overflow-hidden border border-white/10 bg-white/[0.025]">
-                      {property.isPublished ? (
+                      {property.source === 'front-end' ? (
+                        <div>{cardContent}</div>
+                      ) : property.isPublished ? (
                         <Link to={`/properties/${property.slug}`} className="block focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--agency-color-accent-light)]">
                           {cardContent}
                         </Link>

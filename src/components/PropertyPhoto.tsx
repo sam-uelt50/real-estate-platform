@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { agencyConfig } from '../config/agency.config'
 import type { Property } from '../services/properties'
 import { getOptimizedPropertyImageSrc } from '../services/properties'
-import { getLocalPropertyImage } from '../data/localPropertyImages'
+import { getLocalPropertyImages } from '../data/localPropertyImages'
 import { PropertyArtwork } from './PropertyArtwork'
 
 interface PropertyPhotoProps {
@@ -43,23 +43,20 @@ export function PropertyPhoto({
     (!import.meta.env.PROD ||
       import.meta.env.VITE_ALLOW_DEMO_IN_PROD === 'true')
 
-  const localImage = localFallbackEnabled
-    ? getLocalPropertyImage(propertySlug)
-    : undefined
+  const localImage =
+    localFallbackEnabled && !image
+      ? getLocalPropertyImages(propertySlug, propertyName, neighborhood)?.[0]
+      : undefined
 
-  // Prefer the database image unless it has failed.
-  const databaseImage =
-    image && failedSource !== image.src ? image : undefined
-
-  // Use a local frontend image if the database image is missing or failed.
   const activeImage =
-    databaseImage ??
-    (localImage && failedSource !== localImage.src
+    (image && failedSource !== image.src ? image : undefined) ??
+    (!image && localImage && failedSource !== localImage.src
       ? localImage
       : undefined)
 
-  const usingLocalFallback =
-    Boolean(activeImage && localImage && activeImage.src === localImage.src)
+  const usingLocalFallback = Boolean(!image && activeImage && localImage)
+  const failedImage =
+    failedSource === image?.src || failedSource === localImage?.src
 
   if (!activeImage) {
     return (
@@ -70,6 +67,7 @@ export function PropertyPhoto({
         ariaLabel={`${propertyName} in ${neighborhood}, ${location}; architectural placeholder, photo unavailable`}
         className={fallbackClassName}
         ariaHidden={ariaHidden}
+        showIllustration={failedImage}
       />
     )
   }
@@ -90,10 +88,7 @@ export function PropertyPhoto({
             : getOptimizedPropertyImageSrc(activeImage.src, imageWidth)
         }
         srcSet={activeImage.srcSet}
-        alt={
-          activeImage.alt ||
-          `${propertyName} in ${neighborhood}, ${location}`
-        }
+        alt={`${propertyName} in ${neighborhood}, ${location}`}
         width={activeImage.width}
         height={activeImage.height}
         loading="lazy"

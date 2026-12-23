@@ -32,6 +32,11 @@ export const agencyConfig = {
     propertyCollectionHeadline: 'Find your place.',
     propertyCollectionIntroduction: 'Explore the collection and refine it to fit your brief.',
     dashboardHeadline: 'Property overview.',
+    homeHeroArchitecturalStudyCaption: 'Architectural study',
+    homeHeroReduceMotionLabel: 'Reduce motion',
+    homeHeroSelectedResidenceLabel: 'A selected residence',
+    frontEndSampleLabel: 'Front-end sample',
+    frontEndSampleTooltip: 'Front-end samples are display-only and cannot be edited, published, or deleted.',
     navigationCollection: 'The collection',
     navigationApproach: 'Our approach',
     navigationContact: 'Contact',
@@ -57,6 +62,9 @@ export const agencyConfig = {
   locale: 'en-ET',
   currency: 'ETB',
   timeZone: 'Africa/Addis_Ababa',
+  preferences: {
+    heroReduceMotionStorageKey: 'aurelia-estates:reduce-motion',
+  },
   fonts: {
     body: '"Manrope", "Segoe UI", sans-serif',
     display: 'Georgia, "Times New Roman", serif',

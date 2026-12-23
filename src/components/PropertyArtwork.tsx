@@ -8,9 +8,9 @@ interface PropertyArtworkProps {
   ariaLabel?: string
   className?: string
   ariaHidden?: boolean
+  showIllustration?: boolean
 }
 
-// Actual property photographs stored in the public folder.
 const propertyImages: Record<string, string> = {
   'bole-skyline-apartment': '/harbor-view-apartment.webp.jpg',
   'old-airport-garden-townhouse': '/oak-row-house.webp.jpg',
@@ -32,12 +32,13 @@ export function PropertyArtwork({
   ariaLabel,
   className,
   ariaHidden = false,
+  showIllustration = false,
 }: PropertyArtworkProps) {
   const typeClass = propertyType
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
 
-  const imageSrc = propertySlug
+  const imageSrc = !showIllustration && propertySlug
     ? propertyImages[propertySlug]
     : undefined
 
@@ -83,7 +84,7 @@ export function PropertyArtwork({
         </div>
       )}
 
-      {caption && (
+      {imageSrc && caption && (
         <span className="property-artwork__label">
           Photography
         </span>

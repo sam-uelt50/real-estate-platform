@@ -2,6 +2,7 @@ import { getSupabaseClient } from '../lib/supabase/client'
 import type { Database } from '../types/database'
 import { agencyConfig } from '../config/agency.config'
 import { demoProperties } from '../data/demoProperties'
+import { getCanonicalPropertySlug } from '../data/localPropertyImages'
 import { isDemoMode } from './demoMode'
 
 export type PropertyType = 'Apartment' | 'House' | 'Villa' | 'Penthouse'
@@ -64,8 +65,9 @@ export interface Property {
 }
 
 export interface DashboardProperty extends Property {
-  isPublished: boolean
-  updatedAt: string
+  isPublished: boolean | null
+  updatedAt?: string
+  source?: 'database' | 'front-end'
 }
 
 export type LeadStatus = Database['public']['Tables']['leads']['Row']['status']
@@ -162,6 +164,35 @@ function mapDatabaseProperty(row: PropertyWithImages): Property {
   }
 }
 
+// Remove the local collection from this merge once the database is the single source of truth.
+export function mergePropertySources(
+  databaseProperties: DashboardProperty[],
+  localProperties: Property[],
+): DashboardProperty[] {
+  const merged = new Map<string, DashboardProperty>()
+
+  for (const property of databaseProperties) {
+    const key = getCanonicalPropertySlug(property.slug) ?? property.slug
+    if (merged.has(key)) continue
+    merged.set(key, {
+      ...property,
+      source: property.isDemo ? 'front-end' : 'database',
+    })
+  }
+
+  for (const property of localProperties) {
+    const key = getCanonicalPropertySlug(property.slug) ?? property.slug
+    if (merged.has(key)) continue
+    merged.set(key, {
+      ...property,
+      isPublished: null,
+      source: 'front-end',
+    })
+  }
+
+  return [...merged.values()]
+}
+
 export async function getAgencyProperties(agencyId: string): Promise<DashboardProperty[]> {
   if (isDemoMode()) {
     return demoProperties.map((property) => ({
@@ -180,7 +211,7 @@ export async function getAgencyProperties(agencyId: string): Promise<DashboardPr
     .eq('agency_id', agencyId)
     .order('updated_at', { ascending: false })
 
-  if (error) throw new Error(`Could not load agency properties: ${error.message}`)
+  if (error) throw new PropertyLoadError(getPropertyLoadErrorCategory(error))
   return data.map((row) => ({
     ...mapDatabaseProperty(row),
     isPublished: row.is_published,
